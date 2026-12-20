@@ -1,0 +1,1080 @@
+import { marked } from '/vendor/marked.js';
+import DOMPurify from '/vendor/purify.js';
+import hljs from '/vendor/highlight.js';
+import { icon, hydrateIcons } from '/icons.js';
+import { ComposerRequests } from '/requests.js';
+
+const $=(s,root=document)=>root.querySelector(s);
+const $$=(s,root=document)=>[...root.querySelectorAll(s)];
+const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const state={config:{profiles:{}},providers:{},sessions:[],legacy:[],current:null,workspace:'',projectless:true,expandedProjects:new Set(),collapsedFolders:new Set(),selectedProfileId:null,editingNewAccount:false,selectedModels:[],snok:null,appVersion:'',runtime:{},responseTimeoutMs:120000,page:'studio',selectedProvider:'anthropic',models:[],attachments:[],running:false,runStatus:'idle',runStartedAt:null,runTimer:null,lastRunDurationMs:0,followOutput:true,durationNote:null,permissionMode:'default',activePermissionMode:'default',streaming:null,waiting:null,tools:new Map(),thinking:new Map(),seenEvents:new Set(),requestController:null};
+let token=new URLSearchParams(location.hash.slice(1)).get('token')||sessionStorage.getItem('portable-token')||'';
+if(token){sessionStorage.setItem('portable-token',token);history.replaceState(null,'',location.pathname);}
+const profile=()=>state.config.profiles[state.config.active];
+const displayRuntimeVersion=value=>String(value||'').replace(/Claude\s+Code/g,'Snok Code AI');
+const baseProviderId=(id,p=state.config.profiles[id])=>p?.provider&&state.providers[p.provider]?p.provider:(state.providers[id]?id:p?.provider||id);
+const profileModels=p=>Array.isArray(p?.models)&&p.models.length?p.models:(p?.model?[p.model]:[]);
+const profilesForProvider=id=>Object.entries(state.config.profiles||{}).filter(([pid,p])=>baseProviderId(pid,p)===id).sort(([a],[b])=>a===id?-1:b===id?1:a.localeCompare(b));
+const profileLabel=(id,p)=>{const baseId=baseProviderId(id,p),preset=state.providers[baseId]?.name||baseId;return p?.name&&p.name!==preset?`${preset} · ${p.name}`:preset;};
+function currentSavedProfile(){if(state.editingNewAccount)return null;const id=state.selectedProfileId||state.selectedProvider;return state.config.profiles[id]||state.config.profiles[state.selectedProvider]||null;}
+const shortPath=p=>String(p||'').split(/[\\/]/).filter(Boolean).at(-1)||'Workspace';
+const pretty=value=>typeof value==='string'?value:JSON.stringify(value,null,2);
+let toastTimer;
+function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,5500);}
+async function api(path,body,method=body?'POST':'GET'){
+  const res=await fetch(path,{method,headers:{'X-Portable-Token':token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  const data=await res.json();if(!res.ok)throw new Error(data.error||`Request failed (${res.status})`);return data;
+}
+function formMessage(id,message,error=false){const el=$(id);el.textContent=message;el.classList.toggle('error',error);}
+async function busy(button,fn){const label=button.innerHTML;button.disabled=true;button.textContent='Working…';try{return await fn();}catch(e){toast(e.message);throw e;}finally{button.disabled=false;button.innerHTML=label;}}
+function setTheme(theme){
+  document.documentElement.dataset.theme=theme;localStorage.setItem('portable-theme',theme);
+  const next=theme==='dark'?'light':'dark',symbol=theme==='dark'?'sun':'moon';$('#settings-theme').innerHTML=icon(symbol)+`Switch to ${next} theme`;
+  const toggle=$('#theme-toggle');toggle.innerHTML=icon(symbol);toggle.setAttribute('aria-label',`Switch to ${next} theme`);toggle.setAttribute('title',`Switch to ${next} theme`);toggle.setAttribute('aria-pressed',String(theme==='light'));
+}
+function toggleTheme(){setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');}
+hydrateIcons();setTheme(localStorage.getItem('portable-theme')||'dark');
+// ---- Colour themes and accent colour ------------------------------------------------
+const PALETTES=[
+  {id:'classic',name:'Classic',sw:['#121517','#191d20','#6073ff']},
+  {id:'ocean',name:'Ocean',sw:['#0f1a24','#14222e','#2fb7e6']},
+  {id:'forest',name:'Forest',sw:['#121a15','#18231c','#4ccf7a']},
+  {id:'sunset',name:'Sunset',sw:['#1a1411','#231a16','#ff8a4c']},
+  {id:'rose',name:'Rose',sw:['#1a1217','#231820','#ff6fa5']},
+  {id:'midnight',name:'Midnight',sw:['#000000','#0a0a0c','#b18cff']},
+  {id:'snok-designer',name:'snok-designer',sw:['#1A1F2E','#101319','#3B6EF5']}
+];
+const HEX=/^#[0-9a-f]{6}$/i;
+function currentAccent(){const v=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();return HEX.test(v)?v:'#6073ff';}
+function applyAccent(hex){
+  const root=document.documentElement.style;
+  if(!HEX.test(hex||'')){['--accent','--accent-ink','--accent-bg'].forEach(k=>root.removeProperty(k));try{localStorage.removeItem('portable-accent');}catch{}}
+  else{
+    const [r,g,b]=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)),light=(0.299*r+0.587*g+0.114*b)/255>0.6;
+    root.setProperty('--accent',hex);root.setProperty('--accent-ink',light?'#101315':'#ffffff');root.setProperty('--accent-bg',`color-mix(in srgb,${hex} 20%,var(--surface))`);
+    try{localStorage.setItem('portable-accent',hex);}catch{}
+  }
+  const input=$('#accent-color');if(input)input.value=currentAccent();
+}
+function applyPalette(id){
+  if(!PALETTES.some(p=>p.id===id))id='snok-designer';
+  document.documentElement.dataset.palette=id;try{localStorage.setItem('portable-palette',id);}catch{}
+  $$('#palette-grid [data-palette]').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.palette===id)));
+  const input=$('#accent-color');if(input)input.value=currentAccent();
+}
+function renderPalettes(){
+  $('#palette-grid').innerHTML=PALETTES.map(p=>`<button type="button" class="palette-option" role="radio" aria-checked="false" data-palette="${p.id}"><span class="palette-swatch">${p.sw.map(()=>'<i></i>').join('')}</span><strong>${escape(p.name)}</strong></button>`).join('');
+  $$('#palette-grid .palette-option').forEach((b,i)=>{$$('i',b).forEach((el,j)=>{el.style.background=PALETTES[i].sw[j];});b.onclick=()=>{applyAccent(null);applyPalette(b.dataset.palette);};});
+}
+$('#accent-color').oninput=e=>applyAccent(e.target.value);$('#accent-reset').onclick=()=>applyAccent(null);
+renderPalettes();let savedPalette='snok-designer',savedAccent=null;try{savedPalette=localStorage.getItem('portable-palette')||'snok-designer';savedAccent=localStorage.getItem('portable-accent');}catch{}
+applyPalette(savedPalette);if(savedAccent)applyAccent(savedAccent);
+
+// ---- Skills on/off -------------------------------------------------------------------
+async function loadSkills(){
+  try{const {skills}=await api('/api/skills');state.skills=skills;renderSkills();}
+  catch(e){formMessage('#skills-status',e.message,true);}
+}
+function renderSkills(){
+  const list=state.skills||[],on=list.filter(s=>s.enabled).length;
+  $('#skills-summary').textContent=list.length?`${on} of ${list.length} enabled`:'No skills installed yet.';
+  $('#skills-list').innerHTML=list.map(sk=>{const d=sk.description.length>210?`${sk.description.slice(0,209).trimEnd()}…`:sk.description;
+    return `<div class="skill-item"><div><strong>${escape(sk.name)}</strong><span class="tag subtle">${sk.source==='user'?'yours':'built-in'}</span><p>${escape(d||'No description.')}</p></div><label class="skill-switch"><input type="checkbox" role="switch" data-skill-id="${escape(sk.id)}" ${sk.enabled?'checked':''} aria-label="Enable ${escape(sk.name)}"><span class="switch-track" aria-hidden="true"></span></label></div>`;}).join('')||'<p class="muted">Add a folder with a SKILL.md inside data/skills to see it here.</p>';
+  $$('#skills-list input[data-skill-id]').forEach(box=>box.onchange=async()=>{
+    const enabled=box.checked;box.disabled=true;
+    try{const {skills}=await api('/api/skills',{id:box.dataset.skillId,enabled});state.skills=skills;formMessage('#skills-status',enabled?'Skill enabled. It will be used from your next message.':'Skill disabled.');}
+    catch(e){box.checked=!enabled;formMessage('#skills-status',e.message,true);}
+    finally{box.disabled=false;renderSkills();}
+  });
+}
+
+const sidebarLayout={width:Math.min(480,Math.max(220,Number(localStorage.getItem('portable-sidebar-width'))||240)),hidden:localStorage.getItem('portable-sidebar-hidden')==='true'};
+function desktopSidebar(){return innerWidth>=768;}
+function applySidebarLayout(){
+  const desktop=desktopSidebar(),hidden=desktop&&sidebarLayout.hidden,shell=$('.shell'),resizer=$('#sidebar-resizer');
+  shell.style.setProperty('--sidebar-width',`${sidebarLayout.width}px`);shell.classList.toggle('sidebar-collapsed',hidden);
+  $('#sidebar-show').hidden=!hidden;$('#sidebar-hide').hidden=!desktop;resizer.hidden=!desktop||hidden;resizer.setAttribute('aria-valuenow',String(sidebarLayout.width));
+}
+function setSidebarHidden(hidden){sidebarLayout.hidden=hidden;localStorage.setItem('portable-sidebar-hidden',String(hidden));applySidebarLayout();}
+$('#sidebar-hide').onclick=()=>setSidebarHidden(true);$('#sidebar-show').onclick=()=>setSidebarHidden(false);
+const sidebarResizer=$('#sidebar-resizer');
+sidebarResizer.addEventListener('pointerdown',event=>{
+  if(!desktopSidebar()||event.button!==0)return;event.preventDefault();sidebarResizer.setPointerCapture(event.pointerId);
+  const startX=event.clientX,startWidth=sidebarLayout.width;document.body.classList.add('resizing-sidebar');
+  const move=moveEvent=>{sidebarLayout.width=Math.min(480,Math.max(220,startWidth+moveEvent.clientX-startX));applySidebarLayout();};
+  const finish=()=>{document.body.classList.remove('resizing-sidebar');localStorage.setItem('portable-sidebar-width',String(sidebarLayout.width));sidebarResizer.removeEventListener('pointermove',move);sidebarResizer.removeEventListener('pointerup',finish);sidebarResizer.removeEventListener('pointercancel',finish);};
+  sidebarResizer.addEventListener('pointermove',move);sidebarResizer.addEventListener('pointerup',finish);sidebarResizer.addEventListener('pointercancel',finish);
+});
+sidebarResizer.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();sidebarLayout.width=event.key==='Home'?220:event.key==='End'?480:Math.min(480,Math.max(220,sidebarLayout.width+(event.key==='ArrowLeft'?-10:10)));localStorage.setItem('portable-sidebar-width',String(sidebarLayout.width));applySidebarLayout();});
+sidebarResizer.ondblclick=()=>{sidebarLayout.width=240;localStorage.setItem('portable-sidebar-width','240');applySidebarLayout();};
+applySidebarLayout();
+const permissionNames={default:'Review actions',acceptEdits:'Allow file edits',bypassPermissions:'Unrestricted'};
+const requests=new ComposerRequests({panel:$('#composer-request'),prompt:$('#prompt'),decide:body=>api(`/api/sessions/${state.current.id}/approve`,body),changed:syncComposer});
+function syncComposer(){
+  const pending=requests.active;
+  const actions=$('.composer-actions'),actionDeny=actions.querySelector(':scope > .request-deny'),panelDeny=$('#composer-request .request-deny');
+  if(!pending||requests.isQuestion)actionDeny?.remove();
+  else if(panelDeny){actionDeny?.remove();actions.insertBefore(panelDeny,$('#stop'));}
+  $('#composer').classList.toggle('has-request',!!pending);$('#stop').hidden=!state.running;
+  $('#send').hidden=state.running&&!pending;$('#send').disabled=!!state.current?.legacy||!!pending?.sending||(!pending&&!$('#prompt').value.trim()&&!state.attachments.length);
+  const label=pending?(requests.isQuestion?(requests.finalQuestion?'Send answer':'Continue'):'Allow once'):'Send message';
+  $('#send').setAttribute('aria-label',label);$('#send').classList.toggle('request-send',!!pending);
+  $('#send').innerHTML=pending?`${pending.sending?'Sending…':label}${icon('arrow-right')}`:icon('arrow-up');
+  $('#prompt').disabled=!!state.current?.legacy||!!pending?.sending;
+  $('#attach-button').disabled=state.running||!!state.current?.legacy||!!pending;
+  const prompt=$('#prompt'),style=getComputedStyle(prompt),lineHeight=parseFloat(style.lineHeight)||23,padding=(parseFloat(style.paddingTop)||0)+(parseFloat(style.paddingBottom)||0),minHeight=Math.ceil(lineHeight*2+padding),maxHeight=Math.ceil(lineHeight*5+padding);
+  prompt.style.height='auto';const target=Math.min(maxHeight,Math.max(minHeight,prompt.scrollHeight));prompt.style.height=`${target}px`;prompt.style.overflowY=prompt.scrollHeight>maxHeight?'auto':'hidden';
+}
+function closePermissions(focus=false){$('#permission-menu').hidden=true;$('#permission-picker').setAttribute('aria-expanded','false');if(focus)$('#permission-picker').focus();}
+function openPermissions(){ $('#permission-menu').hidden=false;$('#permission-picker').setAttribute('aria-expanded','true');$('#permission-menu [aria-pressed="true"]').focus(); }
+$('#permission-picker').onclick=()=>$('#permission-menu').hidden?openPermissions():closePermissions(true);
+document.addEventListener('click',e=>{if(!e.target.closest('.permission-control'))closePermissions();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#permission-menu').hidden){e.preventDefault();closePermissions(true);}});
+$('#permission-menu').addEventListener('focusout',e=>{if(!e.currentTarget.parentElement.contains(e.relatedTarget))closePermissions();});
+$('#permission-menu').onkeydown=e=>{const buttons=$$('[data-permission]'),i=buttons.indexOf(document.activeElement);if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(e.key==='ArrowDown'?1:buttons.length-1))%buttons.length].focus();}};
+$$('[data-permission]').forEach(button=>button.onclick=async()=>{
+  const mode=button.dataset.permission;closePermissions(true);
+  if(mode==='bypassPermissions'&&state.permissionMode!==mode){
+    const confirmed=await dialog({title:'Allow unrestricted actions?',html:'<p>The next turn can change files and execute commands without approval. This does not restrict the agent to your workspace. Use only in an isolated environment you trust.</p><label for="confirmation-input">Type UNRESTRICTED to continue<input id="confirmation-input" required pattern="UNRESTRICTED" autocomplete="off"></label>',confirm:'Enable for next turn',value:()=>$('#confirmation-input').value==='UNRESTRICTED'});
+    if(!confirmed)return;
+  }
+  state.permissionMode=mode;updateHeader();toast(state.running?`${permissionNames[mode]} selected for the next turn. The current turn is unchanged.`:`Permissions: ${permissionNames[mode]}.`);
+});
+$('#settings-permissions').onclick=()=>{setPage('studio');openPermissions();};
+
+let dialogResolve=null;
+function dialog({title,html,confirm='Continue',cancel='Cancel',value}){
+  if(dialogResolve){dialogResolve(null);dialogResolve=null;}
+  $('#dialog-title').textContent=title;$('#dialog-content').innerHTML=html;$('#dialog-confirm').textContent=confirm;$('#dialog-cancel').textContent=cancel;
+  $('#dialog').showModal();return new Promise(resolve=>{dialogResolve=result=>resolve(result);$('#dialog-form').onsubmit=e=>{e.preventDefault();const result=value?value():true;if(result===false)return;$('#dialog').close();dialogResolve?.(result);dialogResolve=null;};});
+}
+function closeDialog(){ $('#dialog').close();dialogResolve?.(null);dialogResolve=null; }
+$('#dialog-cancel').onclick=closeDialog;$('#dialog-close').onclick=closeDialog;$('#dialog').addEventListener('cancel',()=>{dialogResolve?.(null);dialogResolve=null;});
+async function confirmAction(title,text,confirm='Confirm'){return dialog({title,html:`<p>${escape(text)}</p>`,confirm});}
+
+let lastDrawerFocus=null;
+function syncPanels(){const open=$('.sidebar.open,.inspector.open');$('.main').inert=!!open;$('#sidebar').inert=open?open.id!=='sidebar':innerWidth<768;$('#inspector').inert=open?open.id!=='inspector':true;}
+function closeDrawers(){for(const id of ['sidebar','inspector']){const el=$(`#${id}`);el.classList.remove('open');el.removeAttribute('role');el.removeAttribute('aria-modal');}$('#drawer-backdrop').hidden=true;$('#nav-toggle').setAttribute('aria-expanded','false');$('#inspector-toggle').setAttribute('aria-expanded','false');syncPanels();lastDrawerFocus?.focus();lastDrawerFocus=null;}
+function openDrawer(id){closeDrawers();lastDrawerFocus=document.activeElement;const panel=$(`#${id}`);panel.classList.add('open');panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');$('#drawer-backdrop').hidden=false;$(`#${id==='sidebar'?'nav':'inspector'}-toggle`).setAttribute('aria-expanded','true');syncPanels();panel.querySelector('button')?.focus();}
+$('#nav-toggle').onclick=()=>openDrawer('sidebar');$('#inspector-toggle').onclick=()=>openDrawer('inspector');$('#drawer-backdrop').onclick=closeDrawers;$$('[data-close-drawers]').forEach(b=>b.onclick=closeDrawers);
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape')closeDrawers();
+  if((e.metaKey||e.ctrlKey)&&e.key==='n'){e.preventDefault();newSession();}
+  if((e.metaKey||e.ctrlKey)&&e.key==='o'){e.preventDefault();chooseWorkspace();}
+  const panel=$('.sidebar.open,.inspector.open');if(panel&&e.key==='Tab'&&!$('#dialog').open){const f=[...panel.querySelectorAll('button,input,a,summary')].filter(x=>!x.disabled&&x.getClientRects().length);const first=f[0],last=f.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
+});
+window.addEventListener('resize',()=>{if(innerWidth>=768&&$('#sidebar').classList.contains('open'))closeDrawers();applySidebarLayout();syncPanels();});syncPanels();
+
+function renderBreadcrumb(){
+  const settingsChild=state.page==='providers'||state.page==='system';
+  $('#breadcrumb-icon').innerHTML=icon(state.page==='studio'?'folder':'settings');
+  $('#workspace-picker').textContent=state.page==='studio'?(state.projectless?'No project':shortPath(state.workspace)):'Settings';
+  $('#workspace-picker').title=state.page==='studio'?(state.projectless?'Attach this chat to a project folder':state.workspace):settingsChild?'Back to Settings':'Back to chat';
+  $('#workspace-picker').classList.toggle('breadcrumb-current',state.page==='settings');
+  $('#breadcrumb-separator').hidden=state.page==='settings';
+  $('#page-title').hidden=state.page==='settings';
+  $('#page-title').textContent=state.page==='studio'?state.current?.title||'New session':state.page==='providers'?'AI Provider':'System diagnostics';
+}
+function setPage(page){state.page=page;$$('.view').forEach(el=>el.hidden=el.id!==`view-${page}`);$$('[data-page]').forEach(el=>{el.classList.toggle('active',el.dataset.page===page);if(el.closest('nav'))el.setAttribute('aria-current',el.dataset.page===page?'page':'false');});renderBreadcrumb();closeDrawers();if(page==='providers'){renderProviders();const activeId=state.config.active,activeProfile=state.config.profiles[activeId];selectProvider(activeProfile?baseProviderId(activeId,activeProfile):state.selectedProvider,activeProfile?activeId:null);}if(page==='system')loadSystem().catch(e=>toast(e.message));if(page==='settings')loadSkills();}
+$$('[data-page]').forEach(el=>el.onclick=()=>setPage(el.dataset.page));$('.brand').addEventListener('click',e=>{if(e.target.closest('button'))return;e.preventDefault();setPage('studio');});
+$('#settings-launch').onclick=()=>setPage(state.page==='settings'?'studio':'settings');$('#settings-theme').onclick=toggleTheme;$('#theme-toggle').onclick=toggleTheme;
+$('#settings-providers').onclick=()=>setPage('providers');$('#settings-system').onclick=()=>setPage('system');$('#connection').onclick=()=>setPage('providers');
+$$('[data-back-settings]').forEach(button=>button.onclick=()=>setPage('settings'));
+function selectableProfiles(){return Object.entries(state.config.profiles||{}).filter(([id,p])=>state.providers[baseProviderId(id,p)]&&p.auth!=='login');}
+function renderModelSwitcher(){
+  const select=$('#composer-model'),profiles=selectableProfiles();
+  const currentProfileId=state.current?.profileId||state.current?.provider||state.config.active;
+  const currentModel=state.current?.model;
+  let options='',selectedValue='',hasSelected=false;
+  for(const [id,p] of profiles){
+    const baseId=baseProviderId(id,p),preset=state.providers[baseId],isAuto=baseId==='autofree';
+    const models=profileModels(p);
+    const items=[...new Set([...models,...(id===currentProfileId&&currentModel&&!isAuto?[currentModel]:[])])];
+    if(!items.length&&p.model)items.push(p.model);
+    const groupLabel=isAuto?'Auto:FREE':profileLabel(id,p);
+    options+=`<optgroup label="${escape(groupLabel)}">`;
+    for(const model of items){
+      const isCurrentAuto=isAuto&&id===currentProfileId;
+      const selected=isAuto?isCurrentAuto:(id===currentProfileId&&(model===currentModel||(!currentModel&&model===p.model)));
+      const light=baseId==='ollama'?lightFor(model):null,dot=light?`${LIGHT_EMOJI[lightState({state:light.state},light.running)]} `:'';
+      const text=isAuto?`Auto:FREE · ${isCurrentAuto&&currentModel&&currentModel!=='auto'?currentModel:'best free model'}`:`${model||'Model not selected'}`;
+      const value=JSON.stringify([id,model]);
+      if(selected){selectedValue=value;hasSelected=true;}
+      options+=`<option value="${escape(value)}" ${selected?'selected':''}>${escape(dot+text)}</option>`;
+    }
+    options+='</optgroup>';
+  }
+  select.innerHTML=profiles.length?`${hasSelected?'':'<option value="">Choose a model</option>'}${options}`:'<option value="">Configure a model</option>';
+  if(hasSelected)select.value=selectedValue;
+  select.disabled=!profiles.length||state.running||!!state.current?.legacy;
+  select.title=state.running?'Stop the active turn before switching models':state.current?.legacy?'Legacy sessions are read-only':'Switching keeps this chat and continues it on the chosen model';
+}
+const tokenCount=value=>{const n=Number(value);if(!Number.isFinite(n))return '—';if(n>=1000000)return `${(n/1000000).toFixed(n>=10000000?0:1)}m`;if(n>=1000)return `${Math.round(n/1000)}k`;return String(Math.round(n));};
+function renderContextMeter(usage=state.current?.usage){
+  const context=state.current||profile()||{},used=Number(usage?.input_tokens),limit=Number(context.contextWindow),meter=$('#context-meter');
+  const knownUsed=Number.isFinite(used)&&used>=0,knownLimit=Number.isFinite(limit)&&limit>0,ratio=knownUsed&&knownLimit?used/limit:0;
+  meter.hidden=!state.current||!knownUsed||used<=0;
+  meter.textContent=`Context ${knownUsed?tokenCount(used):'—'} / ${knownLimit?tokenCount(limit):'?'}`;meter.classList.toggle('warning',ratio>=.8&&ratio<1);meter.classList.toggle('danger',ratio>=1);
+  meter.title=knownLimit?`Latest request used ${knownUsed?used.toLocaleString():'an unknown number of'} of ${limit.toLocaleString()} configured context tokens${knownUsed?` (${Math.round(ratio*100)}%)`:''}.`:'The provider did not report this model’s context window. Set it in provider settings.';
+}
+function updateHeader(){
+  const p=profile(),context=state.current||p;
+  const ctxProfileId=state.current?.profileId||state.current?.provider||state.config.active;
+  const ctxProfile=state.config.profiles[ctxProfileId]||context;
+  const baseId=baseProviderId(ctxProfileId,ctxProfile);
+  const provider=state.providers[baseId]?.name||baseId;
+  const providerLabel=ctxProfile?.name&&ctxProfile.name!==provider?`${provider} · ${ctxProfile.name}`:provider;
+  $('#connection').innerHTML=`<span class="status-dot ${context?'':'pending'}"></span>${context?`${escape(providerLabel||context.provider)} · ${escape(context.model||'Model not selected')}`:'Choose an AI provider and model'}`;
+  $('#settings-connection-summary').textContent=context?`${providerLabel||context.provider} · ${context.model||'Model not selected'}`:'No AI provider selected';
+  $('#setup-nudge').hidden=!!p;$('#workspace-name').textContent=state.projectless?'No project':shortPath(state.workspace);$('#composer-workspace').title=state.projectless?'Choose a project folder':state.workspace;renderBreadcrumb();
+  $('#detail-workspace').textContent=state.projectless?'No project':shortPath(state.current?.workspace||state.workspace);$('#detail-workspace').title=state.projectless?'Projectless agent conversation':state.current?.workspace||state.workspace;
+  $('#detail-provider').textContent=providerLabel||'—';$('#detail-model').textContent=context?.model||'—';
+  const hasSession=!!state.current&&!state.current.legacy;
+  $('#favorite-session').hidden=!hasSession;$('#rename-session').hidden=!hasSession;
+  if(hasSession){const fav=!!state.current.favorite;$('#favorite-session-icon').innerHTML=icon(fav?'star-filled':'star');$('#favorite-session').classList.toggle('active',fav);$('#favorite-session').setAttribute('aria-label',fav?'Remove from favorites':'Add to favorites');$('#favorite-session').title=fav?'Remove from favorites':'Add to favorites';}
+  const mode=state.running?state.activePermissionMode:state.permissionMode,danger=mode==='bypassPermissions';
+  $('#detail-permissions').textContent=permissionNames[mode];$('#permission-label').textContent=permissionNames[state.permissionMode];$('#permission-picker').classList.toggle('danger',state.permissionMode==='bypassPermissions');
+  $$('[data-permission]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.permission===state.permissionMode)));
+  $('.composer-foot>span:first-child').innerHTML=icon(danger?'alert':'shield')+(state.running&&mode!==state.permissionMode?`Current turn: ${permissionNames[mode]}. Next: ${permissionNames[state.permissionMode]}.`:danger?'Unrestricted mode. Actions run without approval.':mode==='acceptEdits'?'File edits allowed. Other permission checks remain on.':'You stay in control. Approvals are on.');
+  $('#settings-version').textContent=displayRuntimeVersion(state.runtime.version)||'Not installed';$('#health-runtime').textContent=state.runtime.installed?'Ready':'Not installed';renderModelSwitcher();renderContextMeter();
+}
+$('#favorite-session').onclick=()=>{if(state.current&&!state.current.legacy)toggleFavorite(state.current.id);};
+$('#rename-session').onclick=()=>{if(state.current&&!state.current.legacy)renameSession(state.current.id);};
+function renderSessions(){
+  const search=$('#session-search').value.toLowerCase(),all=[...state.sessions,...state.legacy];
+  const sessions=all.filter(s=>s.title.toLowerCase().includes(search));$('#session-count').textContent=state.sessions.length;
+  const age=value=>{const seconds=Math.max(0,(Date.now()-new Date(value||0))/1000);return seconds<60?'now':seconds<3600?`${Math.floor(seconds/60)}m`:seconds<86400?`${Math.floor(seconds/3600)}h`:seconds<604800?`${Math.floor(seconds/86400)}d`:`${Math.floor(seconds/604800)}w`;};
+  const byId=new Map(all.map(s=>[s.id,s])),childrenOf=new Map();
+  for(const s of all){if(s.parentId&&byId.has(s.parentId)){if(!childrenOf.has(s.parentId))childrenOf.set(s.parentId,[]);childrenOf.get(s.parentId).push(s);}}
+  const directMatch=new Set(search?all.filter(s=>s.title.toLowerCase().includes(search)).map(s=>s.id):all.map(s=>s.id));
+  const visible=new Set(directMatch);
+  if(search){
+    for(const id of [...directMatch]){let p=byId.get(id)?.parentId;while(p&&byId.has(p)){visible.add(p);p=byId.get(p).parentId;}}
+    const addDescendants=id=>{for(const c of childrenOf.get(id)||[]){if(!visible.has(c.id)){visible.add(c.id);addDescendants(c.id);}}};
+    for(const id of [...directMatch])addDescendants(id);
+  }
+  const actions=s=>s.legacy?'':`<div class="session-actions"><button type="button" class="icon-btn star-btn ${s.favorite?'active':''}" data-favorite="${escape(s.id)}" aria-label="${s.favorite?'Remove from favorites':'Add to favorites'}" title="${s.favorite?'Remove from favorites':'Add to favorites'}">${icon(s.favorite?'star-filled':'star')}</button><button type="button" class="icon-btn" data-add-sub="${escape(s.id)}" aria-label="New sub-conversation" title="New sub-conversation">${icon('folder-plus')}</button><button type="button" class="icon-btn" data-rename="${escape(s.id)}" aria-label="Rename ${escape(s.title)}" title="Rename session">${icon('edit')}</button>${!s.nativeConversation?`<button type="button" class="icon-btn delete-session" data-delete="${escape(s.id)}" aria-label="Delete ${escape(s.title)}" title="Delete session">${icon('trash')}</button>`:''}</div>`;
+  const simpleRow=s=>`<div class="session-row ${state.current?.id===s.id?'current':''} ${s.favorite?'favorite':''}"><button class="session-select" data-session="${escape(s.id)}" ${s.legacy?'data-legacy="true"':''} title="${escape(s.title)}"><span>${escape(s.title)}</span><time>${age(s.updated||s.created)}</time></button>${actions(s)}</div>`;
+  const renderNode=(s,depth=0)=>{
+    if(search&&!visible.has(s.id))return '';
+    const children=(childrenOf.get(s.id)||[]).filter(c=>!search||visible.has(c.id));
+    const expanded=!!search||!state.collapsedFolders.has(s.id);
+    const rowClass=`session-row ${state.current?.id===s.id?'current':''} ${s.favorite?'favorite':''}`;
+    if(children.length){
+      return `<div class="session-folder" data-folder="${escape(s.id)}" style="--depth:${depth}"><div class="${rowClass} folder-row"><button type="button" class="folder-toggle" data-folder-toggle="${escape(s.id)}" aria-expanded="${expanded}" aria-label="${expanded?'Collapse':'Expand'} ${escape(s.title)}" title="${expanded?'Collapse':'Expand'} sub-conversations">${icon('chevron')}</button><button class="session-select folder-select" data-session="${escape(s.id)}" title="${escape(s.title)}"><span class="session-folder-icon">${icon('folder')}</span><span class="session-title">${escape(s.title)}</span><span class="folder-count">${children.length}</span><time>${age(s.updated||s.created)}</time></button>${actions(s)}</div><div class="session-folder-children" ${expanded?'':'hidden'}>${children.map(c=>renderNode(c,depth+1)).join('')}</div></div>`;
+    }
+    return `<div class="${rowClass}" style="--depth:${depth}"><button class="session-select" data-session="${escape(s.id)}" ${s.legacy?'data-legacy="true"':''} title="${escape(s.title)}"><span>${escape(s.title)}</span><time>${age(s.updated||s.created)}</time></button>${actions(s)}</div>`;
+  };
+  const rootsOf=items=>items.filter(s=>!s.parentId||!byId.has(s.parentId));
+  const favorites=all.filter(s=>s.favorite&&!s.legacy&&(!search||s.title.toLowerCase().includes(search)));
+  const recent=sessions.filter(s=>s.projectless||s.legacy),projects=new Map();for(const s of sessions.filter(s=>!s.projectless&&!s.legacy)){const key=s.workspace||'Unknown project';if(!projects.has(key))projects.set(key,[]);projects.get(key).push(s);}
+  let html='';
+  if(favorites.length)html+=`<section class="sidebar-group favorites-group"><div class="sidebar-group-title"><span>Favorites</span><span>${favorites.length}</span></div>${favorites.map(simpleRow).join('')}</section>`;
+  for(const [workspace,items] of projects){
+    const expanded=!!search||state.expandedProjects.has(workspace);
+    html+=`<section class="sidebar-group project-group ${expanded?'expanded':'collapsed'}"><button type="button" class="project-heading" data-project-toggle="${escape(workspace)}" aria-expanded="${expanded}" title="${expanded?'Collapse':'Expand'} ${escape(shortPath(workspace))}">${icon('folder')}<strong>${escape(shortPath(workspace))}</strong><span class="project-count">${items.length}</span><span class="project-chevron">${icon('chevron')}</span></button><div class="project-conversations" ${expanded?'':'hidden'}>${rootsOf(items).map(s=>renderNode(s)).join('')}</div></section>`;
+  }
+  if(recent.length)html+=`<section class="sidebar-group conversations-group"><div class="sidebar-group-title"><span>Conversations</span><span>${recent.length}</span></div>${rootsOf(recent).map(s=>renderNode(s)).join('')}</section>`;
+  $('#session-list').innerHTML=html||`<p class="sidebar-empty">${search?'No matching conversations.':'Start a normal chat or open a project folder.'}</p>`;
+  $$('[data-session]').forEach(b=>b.onclick=()=>loadSession(b.dataset.session,!!b.dataset.legacy).catch(e=>toast(e.message)));
+  $$('[data-project-toggle]').forEach(b=>b.onclick=()=>{const workspace=b.dataset.projectToggle;if(state.expandedProjects.has(workspace))state.expandedProjects.delete(workspace);else state.expandedProjects.add(workspace);renderSessions();});
+  $$('[data-folder-toggle]').forEach(b=>b.onclick=()=>{const id=b.dataset.folderToggle;if(state.collapsedFolders.has(id))state.collapsedFolders.delete(id);else state.collapsedFolders.add(id);renderSessions();});
+  $$('[data-favorite]').forEach(b=>b.onclick=()=>toggleFavorite(b.dataset.favorite));
+  $$('[data-add-sub]').forEach(b=>b.onclick=()=>addSubConversation(b.dataset.addSub));
+  $$('[data-rename]').forEach(b=>b.onclick=()=>renameSession(b.dataset.rename));
+  $$('[data-delete]').forEach(b=>b.onclick=async()=>{if(!await confirmAction('Delete session?','This removes its dashboard transcript. Runtime session files are retained.','Delete'))return;try{await api(`/api/sessions/${b.dataset.delete}`,null,'DELETE');if(state.current?.id===b.dataset.delete)resetSession();await refreshSessions();}catch(e){toast(e.message);}});
+}
+async function toggleFavorite(id){
+  const s=state.sessions.find(x=>x.id===id)||state.current;if(!s||s.legacy)return;
+  try{const updated=await api(`/api/sessions/${id}/favorite`,{favorite:!s.favorite});Object.assign(s,{favorite:updated.favorite});if(state.current?.id===id)state.current.favorite=updated.favorite;updateHeader();renderSessions();toast(updated.favorite?'Added to favorites.':'Removed from favorites.');}
+  catch(e){toast(e.message);}
+}
+async function renameSession(id){
+  const s=state.sessions.find(x=>x.id===id)||state.current;if(!s)return;
+  const title=await dialog({title:'Rename session',html:`<label for="session-title-input">Session title<input id="session-title-input" required maxlength="200" value="${escape(s.title)}" autocomplete="off"></label>`,confirm:'Save name',value:()=>{const v=$('#session-title-input').value.trim();return v||false;}});
+  if(!title)return;
+  try{const updated=await api(`/api/sessions/${id}/rename`,{title});Object.assign(s,{title:updated.title});if(state.current?.id===id){state.current.title=updated.title;updateHeader();if(state.page==='studio')$('#page-title').textContent=updated.title;}renderSessions();toast('Session renamed.');}
+  catch(e){toast(e.message);}
+}
+async function addSubConversation(parentId){
+  try{const session=await api('/api/sessions',{parentId,trusted:true});state.collapsedFolders.delete(parentId);await refreshSessions();await loadSession(session.id);toast('Sub-conversation created.');}
+  catch(e){toast(e.message);}
+}
+async function refreshSessions(){const data=await api('/api/sessions');state.sessions=data.sessions;state.legacy=data.legacy;const latest=state.sessions.find(s=>s.id===state.current?.id);if(latest){Object.assign(state.current,latest);if(state.page==='studio')$('#page-title').textContent=latest.title;updateHeader();}renderSessions();}
+$('#session-search').oninput=renderSessions;
+function detachRunStream(){state.requestController?.abort();state.requestController=null;}
+function resetSession(){detachRunStream();state.current=null;state.attachments=[];renderAttachments();state.running=false;state.followOutput=true;state.durationNote=null;state.tools.clear();state.thinking.clear();state.seenEvents.clear();requests.clear();state.streaming=null;clearWaiting();$('#transcript').replaceChildren();$('#welcome').hidden=false;$('#activity-list').innerHTML=`<div class="activity-empty"><div class="activity-empty-icon">${icon('activity')}</div><strong>A clear view of every step</strong><p>Tool calls and results appear here.<br>Answer requests in your composer.</p></div>`;$('#activity-count').textContent='0';$('#usage-details').replaceChildren();$('#prompt').disabled=false;setRunStatus('idle');updateHeader();renderSessions();}
+async function newSession(){state.projectless=true;resetSession();setPage('studio');$('#prompt').focus();}
+$('#new-session').onclick=newSession;
+async function chooseWorkspace(){
+  const apply=async selected=>{
+    const currentWorkspace=state.current?.workspace||state.workspace;
+    if(selected===currentWorkspace){toast(`This chat is already working in ${shortPath(currentWorkspace)}.`);return currentWorkspace;}
+    if(state.current){
+      const startNew=await dialog({title:'Start a new chat for this folder?',html:`<p>This chat stays connected to <strong>${escape(shortPath(currentWorkspace))}</strong>. To work in <strong>${escape(shortPath(selected))}</strong>, start a new chat.</p>`,confirm:'Start new chat',cancel:'Continue in current workspace'});
+      if(!startNew){toast(`Continuing in ${shortPath(currentWorkspace)}.`);return null;}
+    }
+    state.workspace=selected;state.projectless=false;resetSession();setPage('studio');toast(`Opened ${shortPath(state.workspace)} in a new chat.`);return state.workspace;
+  };
+  try{
+    const result=await api('/api/workspace/pick',{initial:state.workspace});
+    if(result.cancelled)return null;
+    return apply(result.workspace);
+  }catch(error){
+    const result=await dialog({title:'Enter a workspace path',html:`<p>${escape(error.message)}</p><p>The agent can read files and request changes in this directory. Only select a project you trust.</p><label for="workspace-input">Absolute directory path<input id="workspace-input" required value="${escape(state.workspace)}" autocomplete="off"></label>`,confirm:'Use workspace',value:()=>$('#workspace-input').value.trim()||false});
+    return result?apply(result):null;
+  }
+}
+$('#workspace-picker').onclick=()=>state.page==='studio'?chooseWorkspace():state.page==='settings'?setPage('studio'):setPage('settings');$('#composer-workspace').onclick=chooseWorkspace;
+$('#composer-model').onchange=async()=>{
+  let profileId='',model='';
+  try{[profileId,model]=JSON.parse($('#composer-model').value||'[]');}catch{return;}
+  if(!profileId)return;
+  const currentProfileId=state.current?.profileId||state.current?.provider||state.config.active;
+  const currentModel=state.current?.model||state.config.profiles[state.config.active]?.model;
+  const isAuto=baseProviderId(profileId,state.config.profiles[profileId])==='autofree';
+  if(profileId===currentProfileId&&(isAuto||!model||model===currentModel))return;
+  try{
+    const kept=await switchChatProvider(profileId,model);
+    const p=state.config.profiles[profileId]||{},label=profileLabel(profileId,p);
+    const shown=kept?state.current.model:(model||p.model);
+    toast(kept?`This chat now uses ${label} · ${shown}. History kept.`:`New chat will use ${label} · ${shown}.`);$('#prompt').focus();
+  }catch(error){renderModelSwitcher();toast(error.message);}
+};
+$('#open-folder').onclick=chooseWorkspace;
+async function ensureSession(){
+  if(state.current)return true;
+  if(!profile()){setPage('providers');toast('Connect a provider to start a session.');return false;}
+  if(profile().auth==='login'){setPage('providers');toast('Use an API credential for the dashboard, or launch account login in the terminal.');return false;}
+  state.current=await api('/api/sessions',{workspace:state.workspace,projectless:state.projectless,trusted:true});updateHeader();await refreshSessions();return true;
+}
+function renderMessageBody(body,text){
+  body.innerHTML=DOMPurify.sanitize(marked.parse(text||''),{FORBID_TAGS:['style','iframe','form','input','button'],FORBID_ATTR:['style'],ALLOW_DATA_ATTR:false});
+  body.querySelectorAll('a').forEach(a=>{if(!/^https?:\/\//i.test(a.getAttribute('href')||''))a.removeAttribute('href');else{a.target='_blank';a.rel='noopener noreferrer';}});
+  body.querySelectorAll('img').forEach(img=>{if(!/^data:image\/(png|jpeg|gif|webp);base64,/.test(img.getAttribute('src')||''))img.remove();});
+  body.querySelectorAll('pre code').forEach(code=>{
+    if(code.textContent.length<100000)try{hljs.highlightElement(code);}catch{}
+    const label=document.createElement('span');label.className='code-label';label.textContent=[...code.classList].find(c=>c.startsWith('language-'))?.slice(9)||'code';
+    const copy=document.createElement('button');copy.type='button';copy.className='copy-code';copy.innerHTML=icon('copy')+'Copy';copy.setAttribute('aria-label','Copy code');copy.onclick=()=>navigator.clipboard.writeText(code.textContent).then(()=>toast('Code copied.')).catch(()=>toast('Clipboard unavailable. Select the code to copy.'));
+    code.parentElement.prepend(label,copy);
+  });
+}
+function continuesAssistantTurn(){
+  for(const node of [...$('#transcript').children].reverse()){
+    if(node.matches?.('.message.user'))return false;
+    if(node.matches?.('.message.assistant:not(.model-waiting)'))return true;
+  }
+  return false;
+}
+function normalizeAssistantHeaders(){
+  let headerShown=false;
+  for(const node of $('#transcript').children){
+    if(node.matches?.('.message.user')){headerShown=false;continue;}
+    if(!node.matches?.('.message.assistant:not(.model-waiting)'))continue;
+    const continuation=headerShown;
+    node.classList.toggle('assistant-continuation',continuation);
+    const header=node.querySelector('.message-header');if(header)header.hidden=continuation;
+    headerShown=true;
+  }
+}
+function addMessage(role,text,streaming=false,id,attachments=[]){
+  const continuation=role==='assistant'&&continuesAssistantTurn();
+  const el=document.createElement('article');el.className=`message ${role}${streaming?' streaming':''}${continuation?' assistant-continuation':''}`;
+  if(id)el.dataset.messageId=id;
+  el.innerHTML=`<div class="message-header"${continuation?' hidden':''}><span class="avatar">${role==='user'?'Y':icon('spark')}</span>${role==='user'?'You':'Agent'}${streaming?'<span class="muted">· working</span>':''}</div><div class="message-body"></div>`;
+  const body=el.querySelector('.message-body');if(streaming||role==='user'){body.textContent=text;if(role==='user')body.style.whiteSpace='pre-wrap';}else{
+    renderMessageBody(body,text);
+  }
+  if(attachments.length){const files=document.createElement('div');files.className='message-attachments';files.innerHTML=attachments.map(file=>`<span>${icon('paperclip')}<span>${escape(file.name)}</span><small>${formatBytes(file.size)}</small></span>`).join('');body.append(files);}
+  $('#transcript').append(el);
+  normalizeAssistantHeaders();$('#welcome').hidden=true;scrollConversation();return el;
+}
+function renderDurationNote(status){
+  if(!state.lastRunDurationMs||state.durationNote)return;
+  const note=document.createElement('p');note.className='run-duration-note';
+  note.innerHTML=`${icon('check')}<span>${status==='cancelled'?'Stopped after':'Worked for'} ${workDuration(state.lastRunDurationMs)}</span>`;
+  state.durationNote=note;$('#transcript').append(note);scrollConversation();
+}
+function toolSummary(name,input={}){
+  if(name==='Read')return input.file_path||'Read file';
+  if(name==='Bash')return input.description||input.command||'Run command';
+  if(['Write','Edit','NotebookEdit'].includes(name))return input.file_path||input.notebook_path||'Update file';
+  if(name==='Glob')return input.pattern||'Find files';
+  if(name==='Grep')return input.pattern||'Search files';
+  return input.description||input.query||input.url||'Tool request';
+}
+function toolInput(name,input={}){
+  if(name==='Bash'&&input.command)return input.command;
+  if(name==='Read'&&input.file_path)return input.file_path;
+  return pretty(input);
+}
+function compactToolSummary(name,input={}){
+  const summary=toolSummary(name,input);
+  if(['Read','Write','Edit','NotebookEdit'].includes(name))return summary.split(/[\\/]/).filter(Boolean).pop()||summary;
+  return summary.replace(/\s+/g,' ').trim();
+}
+function ensureAgentTurnHeader(){
+  if(continuesAssistantTurn())return;
+  const header=document.createElement('article');header.className='message assistant agent-step-header';header.innerHTML=`<div class="message-header"><span class="avatar">${icon('spark')}</span>Agent</div>`;$('#transcript').append(header);normalizeAssistantHeaders();
+}
+function appendTimelineStep(el){
+  ensureAgentTurnHeader();$('#transcript').append(el);$('#welcome').hidden=true;scrollConversation();return el;
+}
+function renderChatTool(event){
+  const el=document.createElement('details');el.className='chat-tool';el.dataset.toolId=event.id;
+  el.innerHTML=`<summary title="Expand ${escape(event.name)} details"><span class="chat-tool-icon">${icon(event.name==='Read'?'review':'terminal')}</span><span class="chat-tool-name">${escape(event.name)}</span><span class="step-separator">·</span><span class="chat-tool-summary">${escape(compactToolSummary(event.name,event.input))}</span><span class="chat-tool-state ${escape(event.status)}">${escape(event.status)}</span><span class="chat-tool-chevron">${icon('chevron')}</span></summary><div class="chat-tool-body"><div class="chat-tool-section"><span>INPUT</span><pre>${escape(toolInput(event.name,event.input))}</pre></div><div class="chat-tool-result" hidden><span>OUTPUT</span><pre></pre></div></div>`;
+  return appendTimelineStep(el);
+}
+function renderThinking(event){
+  if(!event.text?.trim()||state.thinking.has(event.id))return;
+  const el=document.createElement('details');el.className='thinking-step';el.dataset.thinkingId=event.id;
+  el.innerHTML=`<summary title="Expand model thinking">${icon('spark')}<span>Think</span><span class="step-separator">·</span><span class="thinking-chevron">${icon('chevron')}</span></summary><div></div>`;
+  el.querySelector('div').textContent=event.text;state.thinking.set(event.id,el);appendTimelineStep(el);
+}
+function renderHistoryNote(text){const el=document.createElement('p');el.className='history-note';el.innerHTML=`${icon('info')}${escape(text)}`;appendTimelineStep(el);}
+function scrollConversation(force=false){
+  if(!force&&!state.followOutput)return;
+  requestAnimationFrame(()=>{const box=$('#conversation');if(force||state.followOutput)box.scrollTop=box.scrollHeight;});
+}
+$('#conversation').addEventListener('scroll',()=>{const box=$('#conversation');state.followOutput=box.scrollHeight-box.scrollTop-box.clientHeight<=48;},{passive:true});
+async function loadSession(id,legacy=false){
+  if(!legacy&&state.current?.id===id){setPage('studio');scrollConversation(true);return;}
+  resetSession();const s=legacy?state.legacy.find(x=>x.id===id):await api(`/api/sessions/${id}`);state.current=s;state.lastRunDurationMs=Number(s.durationMs)||0;state.workspace=s.workspace||state.workspace;state.projectless=!!s.projectless;state.activePermissionMode=s.permissionMode||'default';
+  if(legacy)s.messages?.forEach(m=>addMessage(m.role,typeof m.content==='string'?m.content:pretty(m.content)));
+  else for(const event of s.transcript||[])renderEvent(event,true);
+  if(!['running','queued','awaiting_approval'].includes(s.status))requests.clear();
+  setRunStatus(s.status||'idle');updateUsage(s.usage,s.costUSD);updateHeader();renderSessions();setPage('studio');
+  if(legacy){$('#prompt').disabled=true;$('#run-status').textContent='Legacy OpenClaude history · read-only. Start a new session to use Snok Code AI.';}
+  else if(['running','queued','awaiting_approval'].includes(s.status))consumeRun(`/api/sessions/${id}/events`,null,id).catch(e=>toast(e.message));
+}
+const statusNames={idle:'Ready when you are',queued:'Queued',running:'Agent is working',awaiting_approval:'Your approval is needed',completed:'Turn completed',failed:'Something needs attention',cancelled:'Turn cancelled',interrupted:'Session interrupted'};
+function showWaiting(status){
+  if(state.streaming)return;
+  if(!state.waiting){
+    const el=document.createElement('article');el.className='message assistant model-waiting';el.setAttribute('role','status');el.setAttribute('aria-live','polite');
+    el.innerHTML=`<div class="message-header"><span class="avatar">${icon('spark')}</span>Agent</div><div class="message-body"><span>Thinking</span><span class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>`;
+    $('#transcript').append(el);$('#welcome').hidden=true;state.waiting=el;scrollConversation();
+  }
+}
+function clearWaiting(){state.waiting?.remove();state.waiting=null;}
+function workDuration(ms){
+  const seconds=Math.max(0,Math.floor(ms/1000)),minutes=Math.floor(seconds/60),remaining=seconds%60;
+  return minutes?`${minutes}m${remaining?` ${remaining}s`:''}`:`${seconds}s`;
+}
+function renderWorkingStatus(){
+  if(!state.runStartedAt||!['queued','running'].includes(state.runStatus))return;
+  $('#run-status').innerHTML=`<span>Working for ${workDuration(Date.now()-state.runStartedAt)}</span><span class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></span>`;
+}
+function updateRunClock(status){
+  if(['queued','running'].includes(status)&&!state.runStartedAt){state.runStartedAt=Date.now();state.lastRunDurationMs=0;clearInterval(state.runTimer);state.runTimer=setInterval(renderWorkingStatus,1000);}
+  if(['completed','failed','cancelled','interrupted','idle'].includes(status)){
+    if(state.runStartedAt)state.lastRunDurationMs=Date.now()-state.runStartedAt;
+    state.runStartedAt=null;clearInterval(state.runTimer);state.runTimer=null;
+    if(status==='idle')state.lastRunDurationMs=0;
+  }
+}
+function setRunStatus(status,error){
+  state.runStatus=status;
+  updateRunClock(status);
+  state.running=['queued','running','awaiting_approval'].includes(status);$('#state-label').textContent=statusNames[status]||status;
+  $('#state-icon').innerHTML=icon(status==='completed'?'check':status==='failed'?'alert':status==='awaiting_approval'?'shield':status==='running'?'activity':'circle');
+  $('#state-copy').textContent=error||({idle:'Start a conversation to see your agent at work.',queued:'Preparing the runtime and your provider.',running:'Follow tool activity and results below.',awaiting_approval:'Review the exact action before continuing.',completed:'Ready for your next instruction.',cancelled:'No further actions will be started.',interrupted:'The studio restarted. Send a message to resume.'})[status]||'Check the error and try again.';
+  if(status==='awaiting_approval'){$('#state-label').textContent=requests.isQuestion?'Waiting for your answer':'Waiting for approval';$('#state-copy').textContent='Respond in the composer below your conversation.';}
+  if(['queued','running'].includes(status))showWaiting(status);else clearWaiting();
+  $('#session-dot').className=`status-dot ${status==='failed'?'failed':status==='awaiting_approval'?'pending':''}`;
+  if(error)$('#run-status').textContent=error;
+  else if(['queued','running'].includes(status))renderWorkingStatus();
+  else if(['completed','cancelled'].includes(status)){renderDurationNote(status);$('#run-status').textContent='';}
+  else $('#run-status').textContent=['idle','completed'].includes(status)?'':statusNames[status]||status;
+  $('#run-status').classList.toggle('error',status==='failed');
+  syncComposer();updateHeader();
+}
+function updateUsage(usage,cost){
+  if(state.current&&usage)state.current.usage=usage;renderContextMeter(usage);
+  const lines=[];if(usage?.input_tokens!==undefined)lines.push(['Input tokens',usage.input_tokens.toLocaleString()]);if(usage?.output_tokens!==undefined)lines.push(['Output tokens',usage.output_tokens.toLocaleString()]);
+  if(typeof cost==='number')lines.push(['Runtime cost estimate',`$${cost.toFixed(4)}`]);$('#usage-details').innerHTML=lines.map(([k,v])=>`<div class="usage-line"><span>${escape(k)}</span><span>${escape(v)}</span></div>`).join('');
+}
+function renderEvent(event,replay=false,sessionId=state.current?.id){
+  if(sessionId&&state.current?.id!==sessionId)return;
+  if(event.eventId&&event.type!=='delta'){if(state.seenEvents.has(event.eventId))return;state.seenEvents.add(event.eventId);}
+  if(event.type==='status')setRunStatus(event.status);
+  if(event.type==='autofree'){if(state.current)state.current.model=`${event.providerName} · ${event.model}`;updateHeader();renderModelSwitcher();if(!replay&&event.switched)toast(`Auto:FREE moved to ${event.providerName} · ${event.model} (${event.reason}).`);}
+  if(event.type==='delta'){
+    clearWaiting();
+    if(!state.streaming||state.streaming.dataset.messageId!==event.id){state.streaming=addMessage('assistant','',true,event.id);state.streaming.streamText='';}
+    state.streaming.streamText+=event.text;renderMessageBody(state.streaming.querySelector('.message-body'),state.streaming.streamText);scrollConversation();
+  }
+  if(event.type==='message'){
+    if(event.role==='assistant')clearWaiting();
+    if(event.role==='assistant'&&state.streaming&&(!event.id||state.streaming.dataset.messageId===event.id)){
+      const el=state.streaming;el.classList.remove('streaming');el.querySelector('.message-header .muted')?.remove();renderMessageBody(el.querySelector('.message-body'),event.text);state.streaming=null;
+    }else{
+      const el=addMessage(event.role||'assistant',event.text,false,event.id,event.attachments||[]);
+      if(event.role==='user'&&state.waiting)state.waiting.before(el);
+    }
+  }
+  if(event.type==='thinking'){clearWaiting();renderThinking(event);}
+  if(event.type==='history_note')renderHistoryNote(event.text);
+  if(event.type==='tool'){
+    clearWaiting();
+    if(!state.tools.size)$('#activity-list').replaceChildren();
+    const inspector=document.createElement('details');inspector.className='tool-item';inspector.innerHTML=`<summary>${icon('terminal')}<strong>${escape(event.name)}</strong><span class="tool-state">${escape(event.status)}</span></summary><pre class="tool-output">${escape(pretty(event.input))}</pre>`;
+    const chat=renderChatTool(event);state.tools.set(event.id,{inspector,chat,name:event.name,input:event.input,status:event.status});$('#activity-list').append(inspector);$('#activity-count').textContent=state.tools.size;scrollConversation();
+  }
+  if(['tool_result','tool_status'].includes(event.type)){
+    const record=state.tools.get(event.id);if(record){
+      record.status=event.status;
+      for(const el of [record.inspector,record.chat]){const status=el.querySelector('.tool-state,.chat-tool-state');status.textContent=event.status;status.className=status.classList.contains('tool-state')?'tool-state':'chat-tool-state';status.classList.add(event.status);}
+      if(event.type==='tool_result'){
+        const out=document.createElement('pre');out.className='tool-output';out.textContent=pretty(event.output);record.inspector.append(out);
+        const result=record.chat.querySelector('.chat-tool-result');result.hidden=false;result.querySelector('pre').textContent=pretty(event.output);
+      }
+    }
+  }
+  if(event.type==='approval'){
+    requests.add(event,{focus:!replay&&state.page==='studio'});
+    if(!replay){setRunStatus('awaiting_approval');$('#run-status').textContent=event.tool==='AskUserQuestion'?'The agent has a question for you.':'Review the action below to continue.';if(state.page!=='studio')toast('The agent needs your input. Return to Workspace to respond.');}
+  }
+  if(event.type==='approval_resolved'){requests.remove(event.requestId);if(!replay)setRunStatus(requests.active?'awaiting_approval':'running');}
+  if(event.type==='result'){requests.clear();if(Number(event.durationMs)>0)state.lastRunDurationMs=Number(event.durationMs);setRunStatus(event.status,event.error);updateUsage(event.usage,event.costUSD);}
+  if(event.type==='end'){setRunStatus(event.status,$('#run-status').classList.contains('error')?$('#run-status').textContent:undefined);state.streaming?.classList.remove('streaming');state.streaming=null;refreshSessions().catch(()=>{});}
+  normalizeAssistantHeaders();
+}
+async function consumeRun(path,body,sessionId=state.current?.id){
+  const controller=new AbortController();state.requestController=controller;
+  if(body&&state.current?.id===sessionId)setRunStatus('queued');
+  try{
+    const res=await fetch(path,{method:body?'POST':'GET',headers:{'X-Portable-Token':token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:controller.signal});
+    if(!res.ok){const err=await res.json();throw new Error(err.error||'Could not start the agent');}
+    const reader=res.body.getReader(),decoder=new TextDecoder();let buffer='';
+    while(true){const {done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let n;while((n=buffer.indexOf('\n\n'))>=0){const frame=buffer.slice(0,n);buffer=buffer.slice(n+2);const data=frame.split('\n').filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n');if(data)renderEvent(JSON.parse(data),false,sessionId);}}
+    if(state.current?.id===sessionId&&state.running)setRunStatus('interrupted','Connection ended. Reopen this session to reconnect.');
+  }catch(e){if(e.name!=='AbortError'&&state.current?.id===sessionId)setRunStatus('failed',e.message);}
+  finally{if(state.requestController===controller)state.requestController=null;await refreshSessions().catch(()=>{});}
+}
+$('#composer').onsubmit=async e=>{
+  e.preventDefault();if(requests.active){await requests.submit();return;}if(state.running)return;const written=$('#prompt').value.trim();if(!written&&!state.attachments.length)return;
+  try{
+    if(!await ensureSession())return;
+    const uploaded=state.attachments.length?await uploadAttachments():[];
+    const prompt=written||'Please inspect the attached files and help me continue this project.';
+    state.attachments=[];renderAttachments();state.followOutput=true;$('#prompt').value='';$('#prompt').style.height='';setPage('studio');state.activePermissionMode=state.permissionMode;scrollConversation(true);
+    const sessionId=state.current.id;
+    await consumeRun(`/api/sessions/${sessionId}/run`,{prompt,attachments:uploaded.map(file=>file.id),permissionMode:state.permissionMode,...(state.permissionMode==='bypassPermissions'?{confirmation:'UNRESTRICTED'}:{})},sessionId);
+  }catch(err){toast(err.message);}
+};
+$('#prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#composer').requestSubmit();}});
+$('#prompt').addEventListener('input',syncComposer);
+const formatBytes=size=>size>=1024*1024?`${(size/1024/1024).toFixed(1)} MB`:size>=1024?`${Math.ceil(size/1024)} KB`:`${size} B`;
+function renderAttachments(){
+  const list=$('#attachment-list');list.hidden=!state.attachments.length;
+  list.innerHTML=state.attachments.map((file,index)=>`<span class="attachment-chip">${icon('paperclip')}<span title="${escape(file.name)}">${escape(file.name)}</span><small>${formatBytes(file.size)}</small><button type="button" data-remove-attachment="${index}" aria-label="Remove ${escape(file.name)}">${icon('close')}</button></span>`).join('');
+  $$('[data-remove-attachment]').forEach(button=>button.onclick=()=>{state.attachments.splice(Number(button.dataset.removeAttachment),1);renderAttachments();syncComposer();});syncComposer();
+}
+function fileBase64(file){return file.arrayBuffer().then(buffer=>{const bytes=new Uint8Array(buffer);let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(binary);});}
+async function uploadAttachments(){const files=await Promise.all(state.attachments.map(async file=>({name:file.name,type:file.type,data:await fileBase64(file)})));return (await api(`/api/sessions/${state.current.id}/attachments`,{files})).attachments;}
+$('#attach-button').onclick=()=>$('#attachment-input').click();
+$('#attachment-input').onchange=()=>{
+  const incoming=[...$('#attachment-input').files],combined=[...state.attachments];$('#attachment-input').value='';
+  for(const file of incoming){if(file.size>10*1024*1024){toast(`${file.name} is larger than 10 MB.`);continue;}if(combined.length>=10){toast('You can attach up to 10 files.');break;}if(!combined.some(saved=>saved.name===file.name&&saved.size===file.size&&saved.lastModified===file.lastModified))combined.push(file);}
+  if(combined.reduce((sum,file)=>sum+file.size,0)>20*1024*1024){toast('Attachments must total 20 MB or less.');return;}state.attachments=combined;renderAttachments();
+};
+$('#stop').onclick=async()=>{try{await api(`/api/sessions/${state.current.id}/cancel`,{});}catch(e){toast(e.message);}};
+$$('[data-suggestion]').forEach(b=>b.onclick=()=>{$('#prompt').value=b.dataset.suggestion;$('#prompt').dispatchEvent(new Event('input'));$('#prompt').focus();});
+
+function renderProviders(){
+  $('#provider-grid').innerHTML=Object.entries(state.providers).filter(([,p])=>!p.virtual).map(([id,p])=>{
+    const accounts=profilesForProvider(id),connected=accounts.length>0;
+    return `<button type="button" class="provider-option ${state.selectedProvider===id?'selected':''}" data-provider="${id}" aria-pressed="${state.selectedProvider===id}"><span class="provider-monogram">${escape(p.short)}</span><strong>${escape(p.name)}${accounts.length>1?` <span class="account-count">${accounts.length}</span>`:''}</strong><small>${escape(p.description)}</small>${connected?`<span class="connected-mark">${icon('check')}</span>`:''}</button>`;
+  }).join('');
+  $$('[data-provider]').forEach(b=>b.onclick=()=>selectProvider(b.dataset.provider));
+}
+function renderProviderAccounts(){
+  const baseId=state.selectedProvider,p=state.providers[baseId],accounts=profilesForProvider(baseId);
+  $('#provider-accounts-title').textContent=`${p?.name||baseId} accounts`;
+  $('#provider-accounts').innerHTML=accounts.length?accounts.map(([pid,prof])=>{
+    const isActive=state.config.active===pid,isSelected=!state.editingNewAccount&&state.selectedProfileId===pid;
+    const models=profileModels(prof);
+    return `<div class="provider-account ${isSelected?'selected':''} ${isActive?'active':''}" data-account="${escape(pid)}"><span class="account-monogram">${escape((prof.name||p?.short||'A').slice(0,2).toUpperCase())}</span><div class="account-copy"><strong>${escape(prof.name||pid)}${isActive?'<span class="tag active-tag">Active</span>':''}</strong><small>${escape(prof.model||'No model')}${models.length>1?` · ${models.length} models`:''} · ${escape(prof.baseUrl||'')}</small></div><div class="account-actions"><button type="button" class="secondary" data-account-edit="${escape(pid)}">Edit</button>${isActive?'':`<button type="button" class="secondary" data-account-use="${escape(pid)}">Use</button>`}<button type="button" class="icon-btn delete-session" data-account-delete="${escape(pid)}" aria-label="Delete ${escape(prof.name||pid)}" title="Delete account">${icon('trash')}</button></div></div>`;
+  }).join(''):`<p class="muted">No ${escape(p?.name||'')} account saved yet. Fill in the form below and press “Save connection”.</p>`;
+  $$('#provider-accounts [data-account-edit]').forEach(b=>b.onclick=()=>selectProvider(baseId,b.dataset.accountEdit));
+  $$('#provider-accounts [data-account-use]').forEach(b=>b.onclick=()=>useAccount(b.dataset.accountUse,b));
+  $$('#provider-accounts [data-account-delete]').forEach(b=>b.onclick=()=>deleteAccount(b.dataset.accountDelete,b));
+}
+async function useAccount(pid,button){
+  try{await busy(button,async()=>{
+    state.config=await api('/api/config/active',{provider:pid});
+    const prof=state.config.profiles[pid];
+    selectProvider(baseProviderId(pid,prof),pid);updateHeader();renderModelSwitcher();
+    toast(`${profileLabel(pid,prof)} is now the active account.`);
+  });}catch(e){toast(e.message);}
+}
+async function deleteAccount(pid,button){
+  const prof=state.config.profiles[pid];if(!prof)return;
+  if(!await confirmAction('Delete account?',`Remove “${prof.name||pid}” from saved accounts? Its credential and model list will be deleted.`,'Delete'))return;
+  try{await busy(button,async()=>{
+    state.config=await api('/api/config/delete',{provider:pid});
+    const baseId=baseProviderId(pid,prof);
+    if(state.selectedProfileId===pid){state.selectedProfileId=null;state.selectedModels=[];}
+    selectProvider(baseId);updateHeader();renderModelSwitcher();toast('Account removed.');
+  });}catch(e){toast(e.message);}
+}
+function selectProvider(id,profileId=null){
+  const rawProfile=state.config.profiles[id];
+  const baseId=rawProfile?baseProviderId(id,rawProfile):id;
+  const p=state.providers[baseId];if(!p)return;
+  const accounts=profilesForProvider(baseId);
+  if(!profileId){
+    if(rawProfile&&baseId!==id)profileId=id;
+    else if(accounts.some(([pid])=>pid===state.config.active))profileId=state.config.active;
+    else if(accounts.length)profileId=accounts[0][0];
+    else profileId=baseId;
+  }
+  const saved=state.config.profiles[profileId]||null;
+  state.selectedProvider=baseId;state.selectedProfileId=profileId;state.editingNewAccount=false;
+  state.models=[];state.selectedModels=profileModels(saved);
+  renderProviders();renderProviderAccounts();
+  $('#provider-title').textContent=saved?.name&&saved.name!==p.name?saved.name:p.name;
+  $('#transport-tag').textContent=p.transport==='anthropic'?'Direct Messages API':'Local compatibility adapter';
+  $('#provider-note').textContent=baseId==='anthropic'?'Use an API key in the studio, or choose account login for terminal sessions.':p.transport==='openai'?'The official agent connects through a local protocol adapter. Extended thinking and provider-specific server tools are not supported.':'This provider exposes an Anthropic-compatible endpoint. Model capabilities vary.';
+  $('#account-name').value=saved&&saved.name&&saved.name!==p.name?saved.name:'';
+  $('#base-url').value=saved?.baseUrl||p.baseUrl;$('#api-key').value='';setApiKeyVisibility(false);$('#api-key').placeholder=saved?.hasKey?'Credential saved · leave blank to keep':'Enter your provider API key';$('#key-saved').textContent=saved?.hasKey?'· saved':'';
+  $('#model-name').value=saved?.model||p.defaultModel||'';$('#context-window').value=saved?.contextWindow||'';$('#auth').value=saved?.auth||'api';$('#auth-field').hidden=baseId!=='anthropic';$('#model-results').hidden=true;formMessage('#provider-message','');updateAuthField();updateAdapterFields(true);renderSelectedModels();renderModelCheckList();
+}
+function startNewAccount(){
+  const baseId=state.selectedProvider,p=state.providers[baseId];if(!p)return;
+  state.editingNewAccount=true;state.selectedProfileId=null;state.models=[];state.selectedModels=[];
+  renderProviderAccounts();
+  $('#provider-title').textContent=`New ${p.name} account`;
+  $('#account-name').value='';$('#base-url').value=p.baseUrl;$('#api-key').value='';setApiKeyVisibility(false);$('#api-key').placeholder='Enter your provider API key';$('#key-saved').textContent='';
+  $('#model-name').value=p.defaultModel||'';$('#context-window').value='';$('#auth').value='api';$('#auth-field').hidden=baseId!=='anthropic';$('#model-results').hidden=true;formMessage('#provider-message','');updateAuthField();updateAdapterFields(true);renderSelectedModels();renderModelCheckList();
+  $('#account-name').focus();
+}
+$('#add-account').onclick=startNewAccount;
+function updateAdapterFields(loadSaved=false){
+  const p=state.providers[state.selectedProvider];const saved=currentSavedProfile();
+  const supportsExternal=p?.transport==='openai';
+  $('#adapter-field').hidden=!supportsExternal;
+  if(loadSaved||!supportsExternal)$('#adapter-choice').value=supportsExternal?(saved?.adapter||'builtin'):'builtin';
+  const external=supportsExternal&&$('#adapter-choice').value==='external';
+  $('#tool-format-field').hidden=!external;$('#alias-field').hidden=!external;
+  if(loadSaved){$('#tool-format').value=saved?.toolFormat||'native';$('#alias-opus').value=saved?.modelAliases?.opus||'';$('#alias-sonnet').value=saved?.modelAliases?.sonnet||'';$('#alias-haiku').value=saved?.modelAliases?.haiku||'';}
+}
+$('#adapter-choice').onchange=()=>updateAdapterFields();
+function setApiKeyVisibility(visible){const input=$('#api-key'),button=$('#toggle-api-key');input.type=visible?'text':'password';button.setAttribute('aria-pressed',String(visible));button.setAttribute('aria-label',visible?'Hide API credential':'Show API credential');button.title=visible?'Hide API credential':'Show API credential';button.innerHTML=icon(visible?'eye-off':'eye');}
+$('#toggle-api-key').onclick=async()=>{
+  const reveal=$('#api-key').type==='password',saved=currentSavedProfile(),id=state.selectedProfileId||state.selectedProvider;
+  if(reveal&&!$('#api-key').value&&saved?.hasKey){try{$('#api-key').value=(await api(`/api/config/key?provider=${encodeURIComponent(id)}`)).key||'';}catch(error){toast(error.message);return;}}
+  setApiKeyVisibility(reveal);
+};
+function updateAuthField(){const login=state.selectedProvider==='anthropic'&&$('#auth').value==='login';$('#key-field').hidden=login;$('#discover-models').disabled=login;$('#test-connection').disabled=login;$('#base-url').readOnly=login;if(login)$('#base-url').value=state.providers.anthropic.baseUrl;}
+$('#auth').onchange=updateAuthField;
+function normalizeSelectedModels(){
+  const seen=new Set(),out=[];
+  for(const raw of state.selectedModels||[]){const m=String(raw??'').trim();if(!m||seen.has(m))continue;seen.add(m);out.push(m);}
+  state.selectedModels=out;return out;
+}
+function renderSelectedModels(){
+  const models=normalizeSelectedModels();
+  $('#selected-models-count').textContent=models.length?`${models.length} selected`:'None selected';
+  $('#selected-models').innerHTML=models.length?models.map(m=>`<span class="model-chip">${escape(m)}<button type="button" data-remove-model="${escape(m)}" aria-label="Remove ${escape(m)}">${icon('close')}</button></span>`).join(''):'<span class="muted">No extra models yet. Add one below or discover models from the provider.</span>';
+  $$('#selected-models [data-remove-model]').forEach(b=>b.onclick=()=>removeSelectedModel(b.dataset.removeModel));
+}
+function addSelectedModel(value,{primary=false}={}){
+  const model=String(value??'').trim();if(!model)return false;
+  if(!state.selectedModels.includes(model))state.selectedModels.push(model);
+  if(primary||!$('#model-name').value.trim())$('#model-name').value=model;
+  renderSelectedModels();renderModelCheckList();return true;
+}
+function removeSelectedModel(model){
+  state.selectedModels=state.selectedModels.filter(m=>m!==model);
+  if($('#model-name').value.trim()===model)$('#model-name').value=state.selectedModels[0]||'';
+  renderSelectedModels();renderModelCheckList();
+}
+function availableModelIds(){
+  const ids=[];
+  for(const m of state.models)if(m?.id&&!ids.includes(m.id))ids.push(m.id);
+  for(const m of state.selectedModels)if(m&&!ids.includes(m))ids.push(m);
+  const typed=$('#model-name').value.trim();if(typed&&!ids.includes(typed))ids.push(typed);
+  return ids;
+}
+function renderModelCheckList(){
+  const ids=availableModelIds(),box=$('#model-check-list');
+  box.hidden=!ids.length;
+  box.innerHTML=ids.map(id=>`<label class="model-check"><input type="checkbox" data-check-model="${escape(id)}" ${state.selectedModels.includes(id)?'checked':''}><span>${escape(id)}</span></label>`).join('');
+  $$('#model-check-list [data-check-model]').forEach(input=>input.onchange=()=>{
+    const model=input.dataset.checkModel;
+    if(input.checked){if(!state.selectedModels.includes(model))state.selectedModels.push(model);if(!$('#model-name').value.trim())$('#model-name').value=model;}
+    else{state.selectedModels=state.selectedModels.filter(m=>m!==model);if($('#model-name').value.trim()===model)$('#model-name').value=state.selectedModels[0]||'';}
+    renderSelectedModels();renderModelCheckList();
+  });
+}
+$('#models-select-all').onclick=()=>{
+  for(const id of availableModelIds())if(!state.selectedModels.includes(id))state.selectedModels.push(id);
+  if(!$('#model-name').value.trim()&&state.selectedModels.length)$('#model-name').value=state.selectedModels[0];
+  renderSelectedModels();renderModelCheckList();
+};
+$('#models-clear').onclick=()=>{state.selectedModels=[];$('#model-name').value='';renderSelectedModels();renderModelCheckList();};
+function providerInput(){
+  const id=state.selectedProvider,saved=currentSavedProfile();
+  const models=normalizeSelectedModels().slice(),primary=$('#model-name').value.trim();
+  if(primary&&!models.includes(primary))models.unshift(primary);
+  const model=primary||models[0]||'';
+  const value={provider:id,auth:id==='anthropic'?$('#auth').value:'api',baseUrl:$('#base-url').value.trim(),model,models,contextWindow:$('#context-window').value.trim()};
+  value.name=$('#account-name').value.trim();
+  if(state.editingNewAccount)value.newAccount=true;
+  else if(state.selectedProfileId&&state.selectedProfileId!==id)value.profileId=state.selectedProfileId;
+  if($('#api-key').value||!saved?.hasKey)value.key=$('#api-key').value;
+  const p=state.providers[id];
+  if(p?.transport==='openai'){
+    value.adapter=$('#adapter-choice').value||'builtin';
+    if(value.adapter==='external'){
+      value.toolFormat=$('#tool-format').value||'native';
+      const aliases={opus:$('#alias-opus').value.trim(),sonnet:$('#alias-sonnet').value.trim(),haiku:$('#alias-haiku').value.trim()};
+      for(const k of Object.keys(aliases))if(!aliases[k])delete aliases[k];
+      if(Object.keys(aliases).length)value.modelAliases=aliases;
+    }
+  }
+  return value;
+}
+$('#discover-models').onclick=()=>busy($('#discover-models'),async()=>{
+  const typed=$('#model-name').value.trim();if(typed)addSelectedModel(typed,{primary:true});
+  try{const data=await api('/api/models',providerInput());state.models=data.models;renderModels();renderModelCheckList();formMessage('#provider-message',`${data.models.length} models discovered. Tick the ones you want to keep.`);}
+  catch(e){formMessage('#provider-message',e.message,true);throw e;}
+}).catch(()=>{});
+$('#test-connection').onclick=()=>busy($('#test-connection'),async()=>{formMessage('#provider-message','Testing endpoint and credential…');try{const result=await api('/api/connection/test',providerInput());formMessage('#provider-message',result.message);}catch(error){formMessage('#provider-message',error.message,true);throw error;}}).catch(()=>{});
+function renderModels(){
+  const query=$('#model-name').value.toLowerCase();
+  const items=state.models.filter(m=>m.id.toLowerCase().includes(query)||m.name.toLowerCase().includes(query)).slice(0,100);
+  $('#model-results').hidden=!state.models.length;
+  $('#model-results').innerHTML=items.length?items.map(m=>`<button type="button" data-model="${escape(m.id)}" data-context-window="${escape(m.contextWindow||'')}"><span>${escape(m.id)}</span>${m.contextWindow?`<small>${escape(tokenCount(m.contextWindow))} context</small>`:''}</button>`).join(''):'<p>No matching models. You can enter an identifier manually.</p>';
+  $$('#model-results [data-model]').forEach(b=>b.onclick=()=>{
+    $('#model-name').value=b.dataset.model;
+    if(b.dataset.contextWindow)$('#context-window').value=b.dataset.contextWindow;
+    addSelectedModel(b.dataset.model,{primary:true});$('#model-results').hidden=true;
+  });
+}
+$('#model-name').oninput=()=>{renderModels();renderModelCheckList();};
+$('#model-name').onchange=()=>{const value=$('#model-name').value.trim();if(value)addSelectedModel(value,{primary:true});};
+$('#provider-form').onsubmit=e=>{
+  e.preventDefault();
+  const typed=$('#model-name').value.trim();if(typed)addSelectedModel(typed,{primary:true});
+  if(!$('#model-name').value.trim()&&state.selectedModels.length)$('#model-name').value=state.selectedModels[0];
+  busy($('#provider-form button[type=submit]'),async()=>{
+    try{
+      const result=await api('/api/config',providerInput());
+      state.config=result;const activeId=result.active;
+      state.editingNewAccount=false;state.selectedProfileId=activeId;state.selectedModels=profileModels(result.profiles[activeId]);
+      resetSession();selectProvider(baseProviderId(activeId,result.profiles[activeId]),activeId);updateHeader();renderModelSwitcher();
+      formMessage('#provider-message','Connection saved. Start a new session when you’re ready.');
+      toast('Provider saved. Your next session will use this connection.');
+    }catch(err){formMessage('#provider-message',err.message,true);}
+  });
+};
+async function loadSystem(){
+  const data=await api('/api/system');state.runtime=data.runtime;updateHeader();
+  $('#system-grid').innerHTML=[['Snok Code AI',displayRuntimeVersion(data.runtime.version)||'Not installed'],['Agent SDK',data.runtime.sdk],['Platform',data.runtime.platform],['Bundled Node.js',data.runtime.node]].map(([k,v])=>`<div class="system-stat"><span>${escape(k)}</span><strong>${escape(v)}</strong></div>`).join('');
+  $('#ollama-status').textContent=data.local.online?'Online':data.local.installed?'Installed · stopped':'Not installed';$('#local-start').disabled=data.local.online||!data.local.installed;$('#local-stop').disabled=!data.local.owned;
+  renderHardware(data.hardware);state.lights=Object.fromEntries(data.local.models.map(m=>[m.name,{state:m.fit?.state,running:!!m.running}]));renderModelSwitcher();
+  $('#local-model-list').innerHTML=data.local.models.length?data.local.models.map(m=>`<div class="local-model"><strong>${lightDot(m.fit,m.running)}${escape(m.name)}</strong><small>${(m.size/1e9).toFixed(1)} GB${m.running?' · running':''}</small></div>`).join(''):'<p class="muted">No local models available. Start your server or download a model below.</p>';
+  renderCatalog(data.local.models);loadAutoFree();loadModelFiles();
+  $('#local-command').textContent=data.runtime.platform.startsWith('win32')?'.\\START.bat local-setup':'bash start.sh local-setup';
+  $('#log-buttons').innerHTML=data.logs.length?data.logs.map(name=>`<button class="secondary" data-log="${escape(name)}">${icon('terminal')}${escape(name)}</button>`).join(''):'<p class="muted">No logs yet.</p>';
+  $$('[data-log]').forEach(b=>b.onclick=async()=>{try{$('#log-output').textContent=(await api(`/api/log?name=${encodeURIComponent(b.dataset.log)}`)).text||'This log is empty.';}catch(e){toast(e.message);}});
+}
+$('#system-refresh').onclick=()=>loadSystem().catch(e=>toast(e.message));
+$('#copy-local-command').onclick=()=>navigator.clipboard.writeText($('#local-command').textContent).then(()=>toast('Setup command copied.'));
+for(const [id,action]of[['local-start','start'],['local-stop','stop']])$(`#${id}`).onclick=()=>busy($(`#${id}`),async()=>{await api('/api/local',{action});await loadSystem();toast(action==='start'?'Server is starting. Refresh to check its status.':'Owned server stopped.');}).catch(()=>{});
+$('#pull-form').onsubmit=async e=>{e.preventDefault();const model=$('#pull-name').value.trim();if(!await confirmAction('Download a local model?',`Download ${model}? This may consume many gigabytes of storage and network traffic. The download is managed by your local Ollama server.`,'Download'))return;busy($('#pull-form button'),async()=>{formMessage('#pull-status','Downloading model. Keep this page open; large models may take a while.');await pullWithProgress(model,'#pull-status');formMessage('#pull-status','Model downloaded. Select it in Providers → Ollama.');await loadSystem();}).catch(e=>formMessage('#pull-status',e.message,true));};
+
+// ---- Hardware lights: green = can run here, red = not enough hardware, blue = running now ----
+const LIGHT_EMOJI={ok:'🟢',no:'🔴',run:'🔵',unknown:'⚪'};
+const lightState=(fit,running)=>running?'run':fit?.state==='ok'?'ok':fit?.state==='no'?'no':'unknown';
+function lightDot(fit,running){const st=lightState(fit,running),tip=running?'Running now':(fit?.note||'Hardware check not available');return `<span class="light light-${st}" role="img" aria-label="${escape(tip)}" title="${escape(tip)}"></span>`;}
+const lightFor=name=>{const l=state.lights?.[name]||state.lights?.[`${name}:latest`];return l?{state:l.state,running:l.running}:null;};
+async function refreshLights(){try{state.lights=(await api('/api/local/lights')).models||{};}catch{state.lights={};}renderModelSwitcher();}
+function renderHardware(hw){
+  const gb=b=>`${(b/1024**3).toFixed(b>=10*1024**3?0:1)} GB`;
+  if(!hw){$('#hardware-info').innerHTML='<p class="muted">Hardware could not be detected.</p>';$('#hardware-accel').textContent='Unknown';return;}
+  $('#hardware-accel').textContent=hw.acceleration==='CPU'?'CPU only':`${hw.acceleration} acceleration`;
+  const gpus=hw.gpus.length?hw.gpus.map(g=>`${g.name}${g.vramTotal?` · ${g.unified?'unified memory':gb(g.vramTotal)}`:''}`).join('; '):'No dedicated GPU found';
+  $('#hardware-info').innerHTML=[['Processor',`${hw.cpu.model} · ${hw.cpu.cores} threads`],['Memory',`${gb(hw.memory.total)} total · ${gb(hw.memory.free)} free`],['Graphics',gpus],['System',`${hw.platform} · ${hw.arch}`]].map(([k,v])=>`<div class="system-stat"><span>${escape(k)}</span><strong>${escape(v)}</strong></div>`).join('');
+}
+
+// ---- Download tray: one card per download with an exact progress bar ----
+const fmtSize=bytes=>bytes>=1e9?`${(bytes/1e9).toFixed(2)} GB`:bytes>=1e6?`${(bytes/1e6).toFixed(bytes>=1e8?0:1)} MB`:bytes>0?`${Math.max(1,Math.round(bytes/1e3))} KB`:'0 MB';
+const fmtCount=n=>n>=1e6?`${(n/1e6).toFixed(1)}M`:n>=1e3?`${(n/1e3).toFixed(1)}K`:String(n);
+const fmtEta=sec=>!Number.isFinite(sec)||sec<0?'':sec<60?`${Math.ceil(sec)} s`:sec<3600?`${Math.ceil(sec/60)} min`:`${Math.floor(sec/3600)} h ${Math.ceil(sec%3600/60)} min`;
+state.dlDone=new Set();state.pullWaiters=new Map();state.pullSelectors=new Map();state.trayTimer=null;
+function trayCard(id){
+  const tray=$('#download-tray');let el=[...tray.children].find(c=>c.dataset.dl===id);
+  if(!el){el=document.createElement('div');el.className='dl-card';el.dataset.dl=id;el.innerHTML='<div class="dl-head"><strong class="dl-title"></strong><span class="dl-pct"></span></div><div class="dl-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="dl-fill"></div></div><div class="dl-meta"></div><div class="dl-warn" role="alert" hidden></div><div class="dl-actions"></div>';tray.appendChild(el);}
+  return el;
+}
+function trayUpdate(id,{title,percent=0,meta='',state:st='downloading',warn='',actions=[]}){
+  const el=trayCard(id);el.className=`dl-card dl-${st}`;
+  const pct=Math.max(0,Math.min(100,percent));
+  $('.dl-title',el).textContent=title;$('.dl-title',el).title=title;$('.dl-pct',el).textContent=`${pct.toFixed(1)}%`;
+  $('.dl-fill',el).style.width=`${pct}%`;$('.dl-bar',el).setAttribute('aria-valuenow',pct.toFixed(1));
+  $('.dl-meta',el).textContent=meta;
+  const w=$('.dl-warn',el);w.hidden=!warn;w.textContent=warn;
+  const box=$('.dl-actions',el);box.innerHTML='';
+  for(const a of actions){const b=document.createElement('button');b.type='button';b.className=a.primary?'primary':'secondary';b.textContent=a.label;b.onclick=a.run;box.appendChild(b);}
+}
+function trayRemove(id){const el=trayCard(id);el.classList.add('dl-hide');setTimeout(()=>el.remove(),450);}
+function trayDone(id,title){trayUpdate(id,{title,percent:100,state:'done',meta:'Download complete'});const el=trayCard(id);setTimeout(()=>{el.classList.add('dl-hide');setTimeout(()=>el.remove(),450);},1600);}
+const ACTIVE_FILE=new Set(['queued','downloading','verifying','retrying']);
+function fileJobToTray(j){
+  const id=j.id,pct=j.percent||0,bytes=j.size?`${fmtSize(j.received)} of ${fmtSize(j.size)}`:fmtSize(j.received);
+  const act=(label,action,primary)=>({label,primary,run:()=>api(`/api/downloads/${id}/${action}`,{}).then(pollTray).catch(e=>toast(e.message))});
+  if(j.state==='downloading'||j.state==='queued')trayUpdate(id,{title:j.label,percent:pct,meta:j.state==='queued'?'Starting…':`${bytes}${j.speed>0?` · ${fmtSize(j.speed)}/s`:''}${j.etaSec?` · ${fmtEta(j.etaSec)} left`:''}`,actions:[act('Pause','pause'),act('Cancel','cancel')]});
+  else if(j.state==='verifying')trayUpdate(id,{title:j.label,percent:100,state:'verifying',meta:'Verifying file integrity…'});
+  else if(j.state==='retrying')trayUpdate(id,{title:j.label,percent:pct,state:'paused',meta:bytes,warn:j.error?.message||'Reconnecting…',actions:[act('Cancel','cancel')]});
+  else if(j.state==='paused')trayUpdate(id,{title:j.label,percent:pct,state:'paused',meta:bytes,warn:j.error?.message||`Paused at ${pct.toFixed(1)}%. Press Resume to continue where it stopped.`,actions:[act('Resume','resume',true),act('Cancel','cancel')]});
+  else if(j.state==='failed')trayUpdate(id,{title:j.label,percent:pct,state:'failed',meta:bytes,warn:j.error?.message||'The download stopped.',actions:[act('Resume','resume',true),act('Cancel','cancel')]});
+  else if(j.state==='done'&&!state.dlDone.has(id)){state.dlDone.add(id);if(state.trayReady){trayDone(id,j.label);toast(`Downloaded ${j.label}`);loadModelFiles();}}
+}
+function settlePull(model,error){const w=state.pullWaiters.get(model);if(!w)return;state.pullWaiters.delete(model);error?w.reject(new Error(error)):w.resolve();}
+function pullJobToTray(j){
+  const id=`pull:${j.model}`,pct=j.total?Math.floor(j.completed/j.total*1000)/10:0,sel=state.pullSelectors.get(j.model);
+  if(j.state==='downloading'||j.state==='cancelling'){
+    const meta=j.total?`${fmtSize(j.completed)} of ${fmtSize(j.total)}${j.speed>0?` · ${fmtSize(j.speed)}/s`:''}${j.speed>0?` · ${fmtEta((j.total-j.completed)/j.speed)} left`:''}`:(j.status||'Starting…');
+    trayUpdate(id,{title:j.model,percent:pct,state:/verif|writing/i.test(j.status||'')?'verifying':'downloading',meta:j.state==='cancelling'?'Cancelling…':meta,actions:j.state==='cancelling'?[]:[{label:'Cancel',run:()=>api('/api/local',{action:'pull-cancel',model:j.model}).then(pollTray).catch(e=>toast(e.message))}]});
+    if(sel)formMessage(sel,`Downloading ${j.model}: ${pct.toFixed(1)}%`);
+  }else if(j.state==='done'){
+    const key=`${id}@${j.startedAt}`;if(!state.dlDone.has(key)){state.dlDone.add(key);if(state.trayReady){trayDone(id,j.model);toast(`Downloaded ${j.model}`);loadSystem().catch(()=>{});refreshLights();}}settlePull(j.model);
+  }else if(j.state==='failed'){
+    trayUpdate(id,{title:j.model,percent:pct,state:'failed',meta:j.total?`${fmtSize(j.completed)} of ${fmtSize(j.total)}`:'',warn:`${j.error||'The download stopped.'} Parts already downloaded are kept.`,actions:[{label:'Resume',primary:true,run:()=>api('/api/local',{action:'pull',model:j.model,confirm:true,background:true}).then(pollTray).catch(e=>toast(e.message))},{label:'Dismiss',run:()=>api('/api/local',{action:'pull-dismiss',model:j.model}).then(pollTray).catch(()=>{})}]});
+    if(sel)formMessage(sel,j.error||'The download stopped.',true);settlePull(j.model,j.error||'The download stopped.');
+  }
+}
+async function pollTray(){
+  let files=[],pulls=[];
+  try{files=(await api('/api/downloads')).jobs;}catch{}
+  try{pulls=(await api('/api/local/progress')).jobs||[];}catch{}
+  const live=new Set();
+  for(const j of files){live.add(j.id);fileJobToTray(j);}
+  for(const j of pulls){live.add(`pull:${j.model}`);pullJobToTray(j);}
+  [...$('#download-tray').children].forEach(el=>{if(!live.has(el.dataset.dl)&&!el.classList.contains('dl-done')&&!el.classList.contains('dl-hide'))trayRemove(el.dataset.dl);});
+  for(const [model,w] of state.pullWaiters)if(!pulls.some(j=>j.model===model)){state.pullWaiters.delete(model);w.reject(new Error('The download was cancelled.'));}
+  state.trayReady=true;
+  const active=files.some(j=>ACTIVE_FILE.has(j.state))||pulls.some(j=>j.state==='downloading'||j.state==='cancelling');
+  if(active&&!state.trayTimer)state.trayTimer=setInterval(pollTray,1000);
+  if(!active&&state.trayTimer){clearInterval(state.trayTimer);state.trayTimer=null;}
+}
+// Starts the download on the server (it keeps going if this page is closed) and resolves when Ollama reports success.
+async function pullWithProgress(model,statusSelector){
+  const finished=new Promise((resolve,reject)=>state.pullWaiters.set(model,{resolve,reject}));finished.catch(()=>{});
+  if(statusSelector)state.pullSelectors.set(model,statusSelector);
+  try{await api('/api/local',{action:'pull',model,confirm:true,background:true});}catch(e){state.pullWaiters.delete(model);throw e;}
+  pollTray();return finished;
+}
+
+// ---- Ready-made model catalog -----------------------------------------------------
+const ROLE_LABEL={text:'Text & agent',vision:'Vision',audio:'Audio',decision:'Decision'};
+async function renderCatalog(localModels=[]){
+  try{
+    state.catalog||=await api('/api/catalog');
+    const have=new Set(localModels.map(m=>String(m.name).toLowerCase())),cat=state.catalog;
+    $('#catalog-total').textContent=`≈${cat.totalGB} GB for all four`;$('#catalog-requirement').textContent=cat.requirement;
+    $('#catalog-list').innerHTML=cat.models.map(m=>{const done=have.has(m.model.toLowerCase());
+      return `<article class="catalog-item" data-model="${escape(m.model)}"><div class="catalog-head"><div><span class="tag subtle">${escape(ROLE_LABEL[m.role]||m.role)}</span><strong>${lightDot(m.fit,false)}${escape(m.title)}</strong><small>${escape(m.file)}${m.mmproj?' + mmproj':''} · ${m.sizeGB.toFixed(2)} GB</small></div><button type="button" class="secondary" data-catalog-get ${done?'disabled':''}>${done?'Installed':`${icon('download')}Download`}</button></div><p>${escape(m.does)}</p>${m.note?`<p class="catalog-note">${escape(m.note)}</p>`:''}</article>`;}).join('');
+    $$('#catalog-list [data-catalog-get]').forEach(b=>b.onclick=()=>catalogDownload([b.closest('.catalog-item').dataset.model],b));
+    state.catalogPending=cat.models.filter(m=>!have.has(m.model.toLowerCase()));$('#catalog-all').disabled=!state.catalogPending.length;
+  }catch(e){formMessage('#catalog-status',e.message,true);}
+}
+async function catalogDownload(models,button){
+  const cat=state.catalog.models.filter(m=>models.includes(m.model)),gb=cat.reduce((n,m)=>n+m.sizeGB,0).toFixed(2);
+  if(!await confirmAction('Download recommended models?',`Download ${cat.map(m=>m.title).join(', ')} (about ${gb} GB)? The download is managed by your local Ollama server.`,'Download'))return;
+  button.disabled=true;
+  try{for(const m of cat){formMessage('#catalog-status',`Starting ${m.title}…`);await pullWithProgress(m.model,'#catalog-status');}
+    formMessage('#catalog-status',`Downloaded: ${cat.map(m=>m.title).join(', ')}. Select a model in Providers → Ollama.`);toast('Download complete.');}
+  catch(e){formMessage('#catalog-status',e.message,true);}
+  finally{await loadSystem().catch(()=>{});}
+}
+$('#catalog-all').onclick=()=>catalogDownload((state.catalogPending||[]).map(m=>m.model),$('#catalog-all'));
+
+// ---- Search the model sites (Hugging Face, Ollama library) ----------------------------
+function siteItemHtml(r){
+  const badge=`<span class="site-badge">${r.site==='huggingface'?'Hugging Face':'Ollama'}</span>`;
+  const meta=r.site==='huggingface'?[`${fmtCount(r.downloads||0)} downloads`,`${fmtCount(r.likes||0)} likes`,r.description]:[r.pulls&&`${r.pulls} pulls`,r.capabilities?.join(', '),r.tags&&`${r.tags} tags`];
+  const cloudOnly=r.site==='ollama'&&r.capabilities?.includes('cloud')&&!r.sizes?.length,can=r.downloadable&&!cloudOnly;
+  return `<article class="hf-item" data-site="${escape(r.site)}" data-id="${escape(r.id)}" data-sizes="${escape((r.sizes||[]).join(','))}"><div class="hf-head"><div><strong>${badge}${escape(r.title)}</strong><small>${meta.filter(Boolean).map(escape).join(' · ')}</small></div><div class="hf-actions"><a class="text-btn" href="${escape(r.url)}" target="_blank" rel="noopener noreferrer">Open</a>${can?`<button type="button" class="secondary" data-site-choose>${icon('download')}Download</button>`:`<span class="tag subtle">${cloudOnly?'Cloud only':'Not downloadable'}</span>`}</div></div>${r.site==='ollama'&&r.description?`<p class="site-desc">${escape(r.description)}</p>`:''}<div class="hf-quants" hidden></div></article>`;
+}
+async function siteSearch(){
+  const query=$('#site-query').value.trim(),site=$('#site-choice').value,gguf=$('#site-gguf').checked;
+  formMessage('#site-status','Searching…');$('#site-results').innerHTML='';
+  try{
+    const {results,errors}=await api(`/api/sites/search?q=${encodeURIComponent(query)}&site=${site}&gguf=${gguf?1:0}`);
+    const warn=errors.map(e=>`${e.site}: ${e.message}`).join(' · ');
+    formMessage('#site-status',results.length?`${results.length} models found${warn?` — ${warn}`:''}.`:(warn||'No models found. Try other keywords.'),!results.length&&!!warn);
+    $('#site-results').innerHTML=results.map(siteItemHtml).join('');
+    $$('#site-results [data-site-choose]').forEach(b=>b.onclick=()=>siteChoose(b.closest('.hf-item')));
+  }catch(e){formMessage('#site-status',e.message,true);}
+}
+const chipHtml=(label,size,fit)=>`<button type="button" class="secondary" data-chip="${escape(label)}"><strong>${lightDot(fit,false)}${escape(label)}</strong><small>${size?fmtSize(size):'size unknown'}</small></button>`;
+async function siteChoose(item){
+  const box=item.querySelector('.hf-quants');
+  if(!box.hidden){box.hidden=true;return;}
+  box.hidden=false;box.innerHTML='<p class="muted">Loading available versions…</p>';
+  const id=item.dataset.id;
+  try{
+    if(item.dataset.site==='huggingface'){
+      const data=await api(`/api/hf/model?id=${encodeURIComponent(id)}`);
+      if(!data.quants.length){box.innerHTML='<p class="muted">No downloadable GGUF versions were found in this repository.</p>';return;}
+      box.innerHTML=`<p class="muted">Choose a version. Green runs on this computer, red is too big for it. Q4_K_M is a good default. The file is saved in your models folder and the download can be resumed.</p><div class="hf-quant-row">${data.quants.map(q=>chipHtml(q.quant,q.size,q.fit)).join('')}</div>`;
+      $$('[data-chip]',box).forEach(b=>b.onclick=()=>siteDownloadHf(id,data.quants.find(q=>q.quant===b.dataset.chip)));
+    }else{
+      const tags=item.dataset.sizes?item.dataset.sizes.split(','):['latest'];
+      const info=await api(`/api/sites/ollama-tags?name=${encodeURIComponent(id)}&tags=${encodeURIComponent(tags.join(','))}`);
+      box.innerHTML=`<p class="muted">Choose a size. The model is downloaded by your local Ollama (start it in this page first).</p><div class="hf-quant-row">${info.tags.map(t=>chipHtml(t.tag,t.size,t.fit)).join('')}</div>`;
+      $$('[data-chip]',box).forEach(b=>b.onclick=()=>siteDownloadOllama(id,info.tags.find(t=>t.tag===b.dataset.chip)));
+    }
+  }catch(e){box.innerHTML=`<p class="form-message error">${escape(e.message)}</p>`;}
+}
+const fitWarning=fit=>fit?.state==='no'?` Warning: ${fit.note}`:'';
+async function siteDownloadHf(repo,q){
+  if(!await confirmAction('Download this model?',`Download ${repo} (${q.quant}, ${fmtSize(q.size)}) into your models folder? It can be paused and resumed.${fitWarning(q.fit)}`,'Download'))return;
+  try{await api('/api/downloads',{repo,quant:q.quant});formMessage('#site-status',`Downloading ${repo} · ${q.quant}. Progress is shown at the bottom right; the file appears in "Your model files" when it is complete.`);pollTray();}
+  catch(e){formMessage('#site-status',e.message,true);}
+}
+async function siteDownloadOllama(name,t){
+  const model=t.tag==='latest'?name:`${name}:${t.tag}`;
+  if(!await confirmAction('Download this model?',`Download ${model}${t.size?` (${fmtSize(t.size)})`:''}? It is downloaded and kept by your local Ollama.${fitWarning(t.fit)}`,'Download'))return;
+  formMessage('#site-status',`Downloading ${model}. Progress is shown at the bottom right.`);
+  pullWithProgress(model,'#site-status').then(()=>formMessage('#site-status',`Downloaded ${model}. Select it in Providers → Ollama, or find it in the model picker.`)).catch(e=>formMessage('#site-status',e.message,true));
+}
+$('#site-form').onsubmit=e=>{e.preventDefault();siteSearch();};
+
+// ---- Switching the chat to another provider (keeps the same session) ---------------
+async function switchChatProvider(provider,model=null){
+  const body={provider,...(model?{model}:{})};
+  if(state.current&&!state.current.legacy){
+    const updated=await api(`/api/sessions/${state.current.id}/model`,body);
+    state.config=await api('/api/config/active',{provider,...(updated.model?{model:updated.model}:{})});
+    Object.assign(state.current,{provider:updated.provider,profileId:updated.profileId,profileName:updated.profileName,model:updated.model,contextWindow:updated.contextWindow,fingerprint:updated.fingerprint,sdkSessionId:updated.sdkSessionId,handoff:updated.handoff});
+    const row=state.sessions.find(s=>s.id===state.current.id);if(row)Object.assign(row,{provider:updated.provider,profileId:updated.profileId,profileName:updated.profileName,model:updated.model});
+    renderModelSwitcher();renderContextMeter();updateHeader();renderSessions();return true;
+  }
+  state.config=await api('/api/config/active',body);resetSession();setPage('studio');renderModelSwitcher();updateHeader();return false;
+}
+
+// ---- Your model files (models folder) ----------------------------------------------
+async function loadModelFiles(){
+  try{const {dir,files}=await api('/api/model-files');renderFiles(dir,files);}
+  catch(e){formMessage('#files-status',e.message,true);}
+}
+function renderFiles(dir,files){
+  $('#files-dir').textContent=dir;$('#files-count').textContent=`${files.length} file${files.length===1?'':'s'}`;
+  $('#files-list').innerHTML=files.length?files.map(f=>{const light=lightFor(f.model),running=!!light?.running;
+    return `<div class="file-row" data-file="${escape(f.id)}"><div>${lightDot(f.fit,running)}<span><strong>${escape(f.id)}</strong><small>${fmtSize(f.size)}${f.registered?' · imported in Ollama':''}</small></span></div><button type="button" class="secondary" data-use>${running?'Running':f.registered?'Run':'Use'}</button></div>`;}).join(''):'<p class="muted">The folder is empty. Copy .gguf files into it, or download one with the search below.</p>';
+  $$('#files-list [data-use]').forEach(b=>b.onclick=()=>useModelFile(b.closest('.file-row').dataset.file,b));
+}
+async function useModelFile(id,button){
+  formMessage('#files-status',`Loading ${id}… The first time, Ollama imports the file, which can take a minute for large models.`);
+  try{
+    await busy(button,async()=>{
+      const r=await api('/api/model-files/use',{id});state.config=r.config;
+      const kept=await switchChatProvider('ollama');
+      formMessage('#files-status',`${r.file} is running as ${r.model}${kept?'. This chat now uses it.':'.'}`);toast('Model is running.');
+    });
+  }catch(e){formMessage('#files-status',e.message,true);}
+  await refreshLights();await loadModelFiles();loadSystem().catch(()=>{});
+}
+$('#files-refresh').onclick=()=>{loadModelFiles();refreshLights();};
+
+// ---- Auto:FREE ---------------------------------------------------------------------
+const FREE_KIND={tier:'free tier',free:'OpenRouter free',local:'local'};
+async function loadAutoFree(){try{renderAutoFree(await api('/api/autofree'));}catch(e){formMessage('#autofree-status',e.message,true);}}
+function renderAutoFree(s){
+  state.autofree=s;const activeBase=baseProviderId(state.config.active,state.config.profiles[state.config.active]);
+  $('#autofree-tag').textContent=s.enabled?(activeBase==='autofree'?'Active':'Ready'):'Off';
+  $('#autofree-auto').checked=s.autoSelect!==false;
+  $('#autofree-auto').onchange=async e=>{
+    const enabled=e.target.checked;
+    try{const r=await api('/api/autofree/auto',{enabled});renderAutoFree(r);formMessage('#autofree-status',enabled?'New free models will be selected automatically.':'New free models will stay off until you enable them.');}
+    catch(err){e.target.checked=!enabled;formMessage('#autofree-status',err.message,true);}
+  };
+  $('#autofree-select-all').onclick=()=>api('/api/autofree/select-all',{enabled:true}).then(r=>{renderAutoFree(r);formMessage('#autofree-status','All free models enabled.');}).catch(e=>formMessage('#autofree-status',e.message,true));
+  $('#autofree-clear-all').onclick=()=>api('/api/autofree/select-all',{enabled:false}).then(r=>{renderAutoFree(r);formMessage('#autofree-status','All free models disabled.');}).catch(e=>formMessage('#autofree-status',e.message,true));
+  const models=Array.isArray(s.models)?s.models:[];
+  $('#autofree-list').innerHTML=models.length?models.map((m,i)=>{
+    const paused=m.pausedUntil?Math.max(1,Math.ceil((m.pausedUntil-Date.now())/60000)):0;
+    return `<div class="autofree-row ${paused?'paused':''}" data-i="${i}"><div><span class="rank">${i+1}</span><span><strong>${escape(m.providerName)} · ${escape(m.model)}</strong><small>${escape(FREE_KIND[m.kind]||m.kind)}${m.saved?'':' · provider not saved'}${paused?` · <span class="paused-note">paused about ${paused} min (${escape(m.pausedReason||'unavailable')})</span>`:''}</small></span></div><div class="autofree-ctl"><span class="arrows"><button type="button" class="secondary" data-up ${i===0?'disabled':''} aria-label="Move up">▲</button><button type="button" class="secondary" data-down ${i===models.length-1?'disabled':''} aria-label="Move down">▼</button></span><label class="skill-switch"><input type="checkbox" role="switch" data-toggle ${m.enabled?'checked':''} aria-label="Use ${escape(m.model)}"><span class="switch-track" aria-hidden="true"></span></label></div></div>`;}).join(''):'<p class="muted">No free models found yet. Press "Discover free models".</p>';
+  const save=async list=>{try{renderAutoFree(await api('/api/autofree/order',{models:list.map(({provider,model,enabled})=>({provider,model,enabled}))}));}catch(e){formMessage('#autofree-status',e.message,true);}};
+  $$('#autofree-list .autofree-row').forEach(row=>{const i=Number(row.dataset.i);
+    row.querySelector('[data-up]').onclick=()=>{const l=[...models];[l[i-1],l[i]]=[l[i],l[i-1]];save(l);};
+    row.querySelector('[data-down]').onclick=()=>{const l=[...models];[l[i+1],l[i]]=[l[i],l[i+1]];save(l);};
+    row.querySelector('[data-toggle]').onchange=e=>{const l=models.map((m,j)=>j===i?{...m,enabled:e.target.checked}:m);save(l);};
+  });
+}
+$('#autofree-discover').onclick=()=>busy($('#autofree-discover'),async()=>{
+  formMessage('#autofree-status','Looking for free models in your saved providers…');
+  const r=await api('/api/autofree/discover',{});renderAutoFree(r);
+  const warn=(r.errors||[]).map(e=>`${state.providers[e.provider]?.name||state.providers[e.providerType]?.name||e.provider}: ${e.message}`).join(' · ');
+  formMessage('#autofree-status',r.models.length?`${r.models.length} free models found and ranked${warn?` — ${warn}`:''}.`:`No free models found.${warn?` ${warn}`:' Save a provider with a free tier first.'}`,!r.models.length);
+}).catch(e=>formMessage('#autofree-status',e.message,true));
+$('#autofree-resume').onclick=()=>api('/api/autofree/resume',{}).then(r=>{renderAutoFree(r);formMessage('#autofree-status','Paused models are available again.');}).catch(e=>formMessage('#autofree-status',e.message,true));
+$('#autofree-use').onclick=()=>busy($('#autofree-use'),async()=>{
+  const r=await api('/api/autofree/enable',{});state.config=r.config;
+  if(!state.autofree?.models.length){const d=await api('/api/autofree/discover',{});renderAutoFree(d);}
+  const kept=await switchChatProvider('autofree');await loadAutoFree();
+  formMessage('#autofree-status',`Auto:FREE is on${kept?' for this chat':''}. Each message uses the best free model and moves to the next one automatically when needed.`);toast('Auto:FREE is on.');
+}).catch(e=>formMessage('#autofree-status',e.message,true));
+
+// ---- Terminal button (icon follows the host system) --------------------------------
+function setupTerminal(platform=''){
+  const kind=platform.startsWith('win32')?'windows':platform.startsWith('darwin')?'macos':'linux';
+  const label={windows:'Open PowerShell in the project folder',macos:'Open Terminal in the project folder',linux:'Open a terminal in the project folder'}[kind];
+  $('#terminal-icon').innerHTML=icon(`terminal-${kind}`);$('#open-terminal').title=label;$('#open-terminal').setAttribute('aria-label',label);
+}
+$('#open-terminal').onclick=()=>api('/api/terminal',{workspace:state.current?.workspace||state.workspace||''}).then(r=>toast(`Opened ${r.terminal}.`)).catch(e=>toast(e.message));
+
+// ---- Version management & SnokOS info ----------------------------------------------
+function renderUpdateInfo(info){
+  const repo=info.repoUrl||'https://github.com/SnokOS/SnokCode_AI';
+  const rows=[];
+  if(info.currentVersion)rows.push(`Current v${escape(info.currentVersion)}`);
+  if(info.latestVersion)rows.push(`latest v${escape(info.latestVersion)}`);
+  if(info.updateAvailable)rows.push('<strong>update available</strong>');
+  else if(info.latestVersion)rows.push('up to date');
+  if(info.latestMessage)rows.push(escape(String(info.latestMessage).split('\n')[0].slice(0,120)));
+  const el=$('#update-status');el.classList.remove('error');
+  el.innerHTML=`${rows.join(' · ')}${rows.length?' · ':''}<a href="${escape(repo)}" target="_blank" rel="noopener noreferrer">${escape(repo.replace(/^https?:\/\//,''))}</a>`;
+}
+$('#update-check').onclick=()=>busy($('#update-check'),async()=>{
+  formMessage('#update-status','Checking SnokOS/SnokCode_AI for updates…');
+  try{const info=await api('/api/update/check');renderUpdateInfo(info);toast(info.updateAvailable?`Update available: v${info.latestVersion}`:'Snok Code AI is up to date.');}
+  catch(e){formMessage('#update-status',e.message,true);throw e;}
+}).catch(()=>{});
+$('#update-apply').onclick=async()=>{
+  if(!await confirmAction('Apply update?','Download and apply the latest Snok Code AI update from github.com/SnokOS/SnokCode_AI? Your data, sessions, models, and credentials are kept. Restart the app after the update.','Update now'))return;
+  busy($('#update-apply'),async()=>{
+    formMessage('#update-status','Downloading update from SnokOS/SnokCode_AI…');
+    try{const result=await api('/api/update/apply',{});formMessage('#update-status',`Update applied (${result.method||'archive'}) · v${result.version||'latest'}. Restart Snok Code AI to use it.`);toast('Update applied. Restart Snok Code AI.');}
+    catch(e){formMessage('#update-status',e.message,true);throw e;}
+  }).catch(()=>{});
+};
+$('#runtime-install').onclick=()=>busy($('#runtime-install'),async()=>{
+  formMessage('#runtime-message','Installing pinned Snok Code AI runtime…');
+  try{const result=await api('/api/runtime',{action:'install'});formMessage('#runtime-message',`Runtime ready · ${result.version||'installed'}. Restart Snok Code AI to use it.`);await loadSystem();}
+  catch(e){formMessage('#runtime-message',e.message,true);throw e;}
+}).catch(()=>{});
+$('#runtime-rollback').onclick=()=>busy($('#runtime-rollback'),async()=>{
+  try{const result=await api('/api/runtime',{action:'rollback'});formMessage('#runtime-message',`Runtime rolled back · ${result.version||'previous'}. Restart Snok Code AI to use it.`);await loadSystem();}
+  catch(e){formMessage('#runtime-message',e.message,true);throw e;}
+}).catch(()=>{});
+function renderAboutSnok(){
+  const s=state.snok||{name:'SnokOS',tagline:'Build The Future With SnokOS',developer:'Mahez Ben Mohammed',description:'SnokOS builds modern web, software, and system design solutions — and open-source tools like Snok Code AI.',services:['Web Development','Software Development','System Design','Open Source'],website:'https://snokos.github.io/SnokOS/',github:'https://github.com/SnokOS',repo:'https://github.com/SnokOS/SnokCode_AI',email:'SnokSoft@gmail.com',phone:'+216 26 360 802',location:'Tunis, Tunisia',license:'MIT'};
+  const el=$('#about-snokos-content');if(!el)return;
+  const services=(s.services||[]).map(x=>`<span class="tag">${escape(x)}</span>`).join('');
+  el.innerHTML=`<p class="about-tagline"><strong>${escape(s.name||'SnokOS')}</strong> · ${escape(s.tagline||'Build The Future With SnokOS')}</p><p class="muted">${escape(s.description||'')}</p><div class="about-grid"><div class="system-stat"><span>DEVELOPER</span><strong>${escape(s.developer||'Mahez Ben Mohammed')}</strong></div><div class="system-stat"><span>LOCATION</span><strong>${escape(s.location||'Tunis, Tunisia')}</strong></div><div class="system-stat"><span>CONTACT</span><strong>${escape(s.email||'SnokSoft@gmail.com')}</strong><small>${escape(s.phone||'')}</small></div><div class="system-stat"><span>VERSION</span><strong>v${escape(state.appVersion||'6.1.0')}</strong><small>${escape(s.license||'MIT')} License</small></div></div><h3 class="settings-sub">Services</h3><div class="about-services">${services}</div><div class="about-links"><a href="${escape(s.website||'https://snokos.github.io/SnokOS/')}" target="_blank" rel="noopener noreferrer">${icon('globe')}Website · snokos.github.io/SnokOS</a><a href="${escape(s.github||'https://github.com/SnokOS')}" target="_blank" rel="noopener noreferrer">${icon('code')}GitHub · github.com/SnokOS</a><a href="${escape(s.repo||'https://github.com/SnokOS/SnokCode_AI')}" target="_blank" rel="noopener noreferrer">${icon('layers')}SnokCode_AI repository</a></div>`;
+}
+async function init(){
+  const data=await api('/api/bootstrap');
+  if(data.app){document.title=`${data.app.display} — Studio`;$('#app-version').textContent=`STUDIO · v${data.app.version}`;}
+  Object.assign(state,{config:data.config,providers:data.providers,sessions:data.sessions,runtime:data.runtime,workspace:data.workspace,responseTimeoutMs:data.responseTimeoutMs||state.responseTimeoutMs,snok:data.snok||null,appVersion:data.app?.version||''});
+  $('#health-connection').textContent='Connected';updateHeader();resetSession();renderProviders();renderAboutSnok();await refreshSessions();$('#send').disabled=true;
+  setupTerminal(data.runtime?.platform||'');refreshLights();pollTray();setInterval(()=>{if(!document.hidden)refreshLights();},20000);
+}
+init().catch(e=>{$('#connection').innerHTML='<span class="status-dot failed"></span>Disconnected';$('#health-connection').textContent='Disconnected';setRunStatus('failed',e.message);toast(e.message);});

@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const read = p => readFileSync(new URL(p, import.meta.url), 'utf8');
+const html = read('../dashboard/index.html'), js = read('../dashboard/app.js'), css = read('../dashboard/styles.css'), icons = read('../dashboard/icons.js');
+
+test('every element id the dashboard script looks up exists in the page', () => {
+  const dynamic = new Set(['dialog-confirm', 'dialog-content']); // created or filled at run time
+  const used = [...js.matchAll(/\$\$?\('#([\w-]+)/g)].map(m => m[1]);
+  const missing = [...new Set(used)].filter(id => !html.includes(`id="${id}"`) && !dynamic.has(id) && !js.includes(`id="${id}"`) && !js.includes(`id=\\"${id}\\"`));
+  assert.deepEqual(missing, []);
+});
+test('every icon used in the page or script is defined', () => {
+  const defined = new Set([...icons.matchAll(/['"]?([\w-]+)['"]?\s*:\s*'</g)].map(m => m[1]));
+  const used = [...html.matchAll(/data-icon="([\w-]+)"/g), ...js.matchAll(/icon\('([\w-]+)'\)/g), ...js.matchAll(/icon\(`([\w-]+)`\)/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(used)].filter(n => !defined.has(n)), []);
+  for (const os of ['windows', 'macos', 'linux']) assert.ok(defined.has(`terminal-${os}`), `terminal icon for ${os}`);
+});
+test('the new sections exist: hardware, Auto:FREE, models folder, multi-site search, tray, terminal, Agent Team', () => {
+  for (const id of ['hardware-card', 'autofree-card', 'files-card', 'search-card', 'download-tray', 'open-terminal', 'team-card', 'catalog-card', 'skills-card']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(html, /Snok Agent AI Team/); assert.match(html, /Under development/); assert.match(html, /قيد التطوير/);
+  assert.doesNotMatch(html, /id="hf-/, 'the old Hugging Face-only card is replaced by the multi-site search');
+});
+test('lights are green, red and blue and the progress bar uses water colours', () => {
+  assert.match(css, /\.light-ok\{background:#2ecc71/); assert.match(css, /\.light-no\{background:#ef4444/); assert.match(css, /\.light-run\{background:#3b9cff/);
+  assert.match(css, /\.dl-fill\{[^}]*linear-gradient\(90deg,#22d3ee,#38bdf8/); assert.match(css, /@keyframes dl-wave/);
+  assert.match(js, /LIGHT_EMOJI=\{ok:'🟢',no:'🔴',run:'🔵'/);
+});
+test('the root of the project holds only the launchers and the markdown files; everything else is in SnokCode', () => {
+  const root = new URL('../../', import.meta.url);
+  const entries = readdirSyncSafe(root).filter(n => !n.startsWith('.'));
+  assert.deepEqual(entries.sort(), ['CHANGELOG.md', 'README.md', 'RESUME.bat', 'START.bat', 'SnokCode', 'resume.sh', 'start.sh'].sort());
+});
+import { readdirSync } from 'node:fs';
+function readdirSyncSafe(url) { try { return readdirSync(url); } catch { return []; } }

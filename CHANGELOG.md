@@ -1,5 +1,16 @@
 # Changelog
 
+## 6.1.0 — Snok Code AI 6.1
+- **AI provider & model:** add multiple accounts for the same provider, including multiple **Custom API** endpoints. Each account keeps its own credential, base URL, adapter settings, and model list.
+- **Multi-model selection:** choose several models per provider account with checkboxes, **Select all**, **Clear**, and removable model chips. The composer model picker groups models by account.
+- **Auto:FREE:** new **Auto-select newly discovered free models** toggle, plus **Enable all** and **Disable all** controls.
+- **Sessions:** rename sessions, star/unstar favorites, and create sub-conversations inside a collapsible folder named after the parent session.
+- **Appearance:** `snok-designer` is now the default palette.
+- **Version management:** check for app updates and download/apply updates from `https://github.com/SnokOS/SnokCode_AI` (Git fast-forward or archive fallback, preserving `data/`, `engine/`, `models/`, and `node_modules/`).
+- **About SnokOS:** added SnokOS services, links, developer, and contact information in the app and README.
+- **Branding:** replaced user-facing references with **Snok Code AI**.
+- **README:** rewritten with complete documentation for providers, accounts, models, Auto:FREE, sessions, appearance, updates, and SnokOS.
+
 ## 6.0.0 — SnokCode AI 6
 - **New layout:** the root holds only `START.bat`, `RESUME.bat`, `start.sh`, `resume.sh` and the `.md` files; everything else is in `SnokCode/`. Old `data/` and `engine/` folders are moved in automatically.
 - **Fix:** "An installation is already running" after an interrupted install. The lock records its owner and abandoned locks are cleared automatically.

@@ -1,0 +1,16 @@
+# ── Generated / downloaded binaries ──────────────────────────────
+/SnokCode/engine/
+
+# ── Personal data (API keys, chats, logs) ─────────────────────────
+/SnokCode/data/
+
+# ── Your own model files (copy them into SnokCode/models) ──────────
+/SnokCode/models/*.gguf
+/SnokCode/models/**/*.gguf
+
+# ── macOS junk ────────────────────────────────────────────────────
+.DS_Store
+
+# ── Node.js ───────────────────────────────────────────────────────
+node_modules/
+npm-debug.log*

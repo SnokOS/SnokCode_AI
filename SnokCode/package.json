@@ -1,0 +1,25 @@
+{
+  "name": "snokcode-ai",
+  "version": "6.1.0",
+  "description": "Snok Code AI — portable AI coding studio by SnokOS. One USB. Any model.",
+  "homepage": "https://snokos.github.io/SnokOS/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SnokOS/SnokCode_AI.git"
+  },
+  "author": "Mahez Ben Mohammed (SnokOS)",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node tools/launcher.mjs dashboard",
+    "setup": "node tools/launcher.mjs install",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node tools/check.mjs",
+    "smoke": "node tests/runtime-smoke.mjs",
+    "bump": "node tools/bump.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

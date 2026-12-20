@@ -1,40 +1,88 @@
 # SnokCode AI — One USB. Any Model.
 
-> **Run Claude Code from a USB drive or any folder—no global installation required. Connect to multiple AI providers, including OpenRouter, Google Gemini, NVIDIA NIM, custom APIs, and more.**
->
-> Plug in. Launch. Code. Take it anywhere.
+> **Snok Code AI** is a fully portable AI coding studio by **[SnokOS](https://github.com/SnokOS)**. Run a complete agent workspace from a USB drive or any folder — no global installation required. Connect multiple accounts and models from the same provider, use multiple Custom API endpoints, and let **Auto:FREE** pick the best free model automatically.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+> **Build The Future With SnokOS.**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](SnokCode/LICENSE)
+[![Version](https://img.shields.io/badge/version-6.1.0-3B6EF5.svg)](SnokCode/package.json)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933.svg)](https://nodejs.org/)
+[![Made by SnokOS](https://img.shields.io/badge/made%20by-SnokOS-3B6EF5.svg)](https://snokos.github.io/SnokOS/)
 
+**Website:** [snokos.github.io/SnokOS](https://snokos.github.io/SnokOS/) · **GitHub:** [github.com/SnokOS](https://github.com/SnokOS) · **Repository:** [github.com/SnokOS/SnokCode_AI](https://github.com/SnokOS/SnokCode_AI)
 
-**🎥 Watch the Setup & Demo Video:** [https://youtu.be/xPfZyV20_RY](https://youtu.be/xPfZyV20_RY)
+**Watch the setup & demo video:** [https://youtu.be/xPfZyV20_RY](https://youtu.be/xPfZyV20_RY)
 
-[![SnokCode-AI Demo](https://img.youtube.com/vi/xPfZyV20_RY/maxresdefault.jpg)](https://youtu.be/xPfZyV20_RY)
+[![SnokCode AI Demo](https://img.youtube.com/vi/xPfZyV20_RY/maxresdefault.jpg)](https://youtu.be/xPfZyV20_RY)
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Gallery](#gallery)
+- [What's New in 6.1](#whats-new-in-61)
+- [Key Features](#key-features)
+- [Supported Providers](#supported-providers)
+- [Quick Start](#quick-start)
+- [Project Structure](#project-structure)
+- [AI Providers, Accounts & Models](#ai-providers-accounts--models)
+- [Auto:FREE](#autofree)
+- [Sessions, Favorites & Sub-Conversations](#sessions-favorites--sub-conversations)
+- [Appearance](#appearance)
+- [Local Models & Downloads](#local-models--downloads)
+- [Version Management & Updates](#version-management--updates)
+- [Skills & Snok Agent AI Team](#skills--snok-agent-ai-team)
+- [Configuration & Data](#configuration--data)
+- [Security & Privacy](#security--privacy)
+- [Development & Testing](#development--testing)
+- [About SnokOS](#about-snokos)
+- [License & Credits](#license--credits)
+
+---
+
+## Overview
+
+**Snok Code AI** is a portable AI coding workspace powered by the official Anthropic agent runtime and Agent SDK. It bundles a self-contained Node.js runtime, provider adapters, a real terminal, and a premium browser-based studio dashboard — all launched from `START.bat` on Windows or `start.sh` on Linux/macOS.
+
+Everything stays inside the project folder:
+
+- **Portable runtime** — Node.js, the pinned official agent runtime, and the Agent SDK live in `SnokCode/engine/`.
+- **Portable data** — provider settings, credentials, sessions, attachments, skills, Auto:FREE state, caches, and logs live in `SnokCode/data/`.
+- **Portable models** — local `.gguf` model files live in `SnokCode/models/`.
+- **Cross-platform** — Windows, Linux, and macOS runtimes can coexist on the same drive.
+
+> **First launch requires internet** to download checksum-verified Node.js and install the pinned runtime packages. After setup, cloud providers still need internet; installed local Ollama models can run offline.
 
 ---
 
 ## Gallery
 
-### Main Dashboard
+### Studio Dashboard
 
-![SnokCode-AI Studio dashboard](SnokCode/docs/images/studio-dashboard.png)
+![Snok Code AI Studio dashboard](SnokCode/docs/images/studio-dashboard.png)
 
 ### Provider Settings
 
-![SnokCode-AI provider settings](SnokCode/docs/images/provider-settings.png)
+![Snok Code AI provider settings](SnokCode/docs/images/provider-settings.png)
 
-### Claude Code Terminal
+### Snok Code AI Terminal
 
-![Official Claude Code terminal resume screen](SnokCode/docs/images/claude-code-terminal.png)
+![Snok Code AI terminal resume screen](SnokCode/docs/images/claude-code-terminal.png)
 
 ---
 
-## What Is This?
+## What's New in 6.1
 
-**SnokCode-AI** is a fully portable AI coding workspace powered by the **official Anthropic Claude Code runtime and Agent SDK**. It bundles a self-contained Node.js runtime, nine provider configurations, a real Claude Code terminal, and a premium browser dashboard — all launched from `START.bat` on Windows or `start.sh` on Linux/macOS.
-
-App-owned runtimes, provider settings, chat history, attachments, caches, and logs stay inside the project folder. Each operating system downloads its compatible runtime once and reuses it from the USB drive.
+- **Multiple Custom API endpoints & accounts** — save more than one account for the same provider, including multiple Custom API endpoints. Each account keeps its own credential, base URL, adapter settings, and model list.
+- **Multiple models per provider account** — select several models for one account with checkboxes, **Select all**, **Clear**, and removable model chips. Every selected model appears in the composer model picker grouped by account.
+- **Auto:FREE auto-selection controls** — toggle **Auto-select newly discovered free models**, and use **Enable all** / **Disable all** to control the free-model ranking.
+- **Session organization** — rename sessions, star/unstar favorites, and create sub-conversations that appear inside a folder named after the parent session.
+- **`snok-designer` is the default palette** — the SnokOS design system is applied by default, with six additional palettes and a custom accent colour picker.
+- **Version management from `SnokOS/SnokCode_AI`** — check for app updates and download/apply them directly from [github.com/SnokOS/SnokCode_AI](https://github.com/SnokOS/SnokCode_AI), with runtime repair and rollback still available.
+- **About SnokOS** — built-in information panel with SnokOS services, links, and contact details.
+- **Complete Snok Code AI branding** — all user-facing references now use **Snok Code AI**.
 
 ---
 
@@ -42,15 +90,48 @@ App-owned runtimes, provider settings, chat history, attachments, caches, and lo
 
 | Feature | Details |
 |---|---|
-| **Official Claude Code** | Uses Anthropic's official CLI and Agent SDK — no replacement agent engine |
-| **9 AI Providers** | NVIDIA NIM · DeepSeek · OpenRouter · Google Gemini · Anthropic · OpenAI · Ollama · LM Studio · Custom API |
-| **Portable Runtime** | Node.js, Claude Code, caches, settings, and app data stay in the project folder |
-| **Studio Dashboard** | Streaming chat, Markdown, code highlighting, compact tool steps, approvals, attachments, and diagnostics |
-| **Shared Claude History** | GUI and portable terminal sessions use real Claude Code conversation IDs and can resume the same history |
+| **Official Agent Runtime** | Uses Anthropic's official CLI runtime and Agent SDK — no replacement agent engine |
+| **18 Provider Entries** | 17 provider presets plus the virtual **Auto:FREE** provider |
+| **Multi-Account Providers** | Add multiple accounts for the same provider, including multiple Custom API endpoints |
+| **Multi-Model Accounts** | Save and pick from multiple models per account in the composer |
+| **Auto:FREE** | Discovers free models from saved providers, ranks them, and fails over automatically |
+| **Portable Runtime** | Node.js, agent runtime, caches, settings, and app data stay in the project folder |
+| **Studio Dashboard** | Streaming chat, Markdown, code highlighting, tool timeline, approvals, attachments, context meter, and inspector |
+| **Session Management** | Rename sessions, favorites with a star, sub-conversation folders, search, and delete |
 | **Project + Normal Chats** | Work inside a selected folder or start an agent conversation without attaching a project |
-| **Provider Switching** | Switch directly between configured provider/model profiles from the composer |
-| **Three Adapter Modes** | Built-in, external `claude-adapter`, and OpenAI Responses API support |
+| **Local Models** | Ollama, LM Studio, GGUF model files, hardware fit lights, Hugging Face & Ollama search, resumable downloads |
+| **Three Adapter Modes** | Built-in Chat Completions, external `claude-adapter`, and OpenAI Responses API |
+| **Appearance** | `snok-designer` default palette, six extra palettes, dark/light themes, custom accent colour |
+| **Version Management** | App updates from `SnokOS/SnokCode_AI`, runtime repair, and rollback |
+| **Skills** | Built-in and user skills with on/off switches, including `snok-designer-v1` |
 | **Cross-Platform** | Windows, Linux, and macOS runtimes can coexist on the same portable drive |
+
+---
+
+## Supported Providers
+
+| Provider | Transport | Notes |
+|---|---|---|
+| **Anthropic** | Direct Messages API | API key in the studio, or account login for terminal sessions |
+| **OpenRouter** | Direct Messages API | Unified model marketplace; free `:free` models supported |
+| **DeepSeek** | Direct Messages API | Anthropic-compatible endpoint |
+| **NVIDIA NIM** | Local adapter | Cloud inference with free credits |
+| **Google Gemini** | Local adapter | Free tier supported |
+| **OpenAI** | Local adapter | Chat Completions API |
+| **Groq** | Local adapter | Very fast inference; free tier supported |
+| **Cerebras** | Local adapter | Fast inference; free tier supported |
+| **Mistral AI** | Local adapter | Mistral models; free tier supported |
+| **SambaNova** | Local adapter | Open models; free tier supported |
+| **Hugging Face** | Local adapter | Inference router with monthly free credits |
+| **Together AI** | Local adapter | Open models |
+| **Fireworks AI** | Local adapter | Open models |
+| **xAI** | Local adapter | Grok models |
+| **Ollama** | Direct Messages API | Local models; offline inference |
+| **LM Studio** | Direct Messages API | Local model server |
+| **Custom API** | Local adapter | Any compatible Chat Completions API; multiple endpoints/accounts supported |
+| **Auto:FREE** | Virtual provider | Automatically picks and switches between free models from saved providers |
+
+> Non-Anthropic models are experimental. Tool calling, images, context limits, resume behavior, and other features depend on the selected model and provider.
 
 ---
 
@@ -69,9 +150,20 @@ chmod +x start.sh
 ./start.sh
 ```
 
-On first launch, the project downloads checksum-verified Node.js and installs the pinned official Claude Code packages inside `SnokCode/engine/`. Every later launch reuses that installation.
+### Launcher Menu
 
-> **First-time setup requires internet.** After setup, cloud providers still need internet; installed local Ollama models can run offline.
+```text
+1  Open studio dashboard
+2  Launch Snok Code AI terminal
+3  Configure providers
+4  Set up local models
+5  Repair / update pinned runtime
+6  Roll back runtime
+7  Check for app updates (SnokOS/SnokCode_AI)
+8  Download & apply app update
+```
+
+On first launch, the project downloads checksum-verified Node.js and installs the pinned official runtime packages inside `SnokCode/engine/`. Every later launch reuses that installation.
 
 ---
 
@@ -79,232 +171,227 @@ On first launch, the project downloads checksum-verified Node.js and installs th
 
 ```text
 SnokCode-AI/
-├── START.bat            Windows launcher
-├── RESUME.bat           Resume a Claude session on Windows
-├── start.sh             Linux/macOS launcher
-├── resume.sh            Resume a Claude session on Linux/macOS
-├── README.md  CHANGELOG.md
-│
-└── SnokCode/            Everything else
-    ├── dashboard/       Browser studio interface
-    ├── lib/             Providers, adapters, sessions, runtime, downloads, Auto:FREE, hardware
-    ├── skills/          Built-in skills (22), each a folder with a SKILL.md
-    ├── models/          Your own .gguf model files (listed in Settings → System)
-    ├── tests/           Automated tests
-    ├── tools/           Launcher, runtime manifest, checks, local-model setup
-    ├── docs/  package.json  LICENSE
-    ├── data/            (created at run time) settings, credentials, chats, downloads state, logs
-    └── engine/          (created at run time) per-platform Node.js and Claude Code runtimes
+├── START.bat                 Windows launcher
+├── RESUME.bat                Windows resume launcher
+├── start.sh                  Linux / macOS launcher
+├── resume.sh                 Linux / macOS resume launcher
+├── README.md                 This documentation
+├── CHANGELOG.md              Version history
+└── SnokCode/
+    ├── dashboard/            Studio dashboard (HTML, CSS, JS, server)
+    ├── lib/                  Providers, sessions, Auto:FREE, updates, runtime, skills
+    ├── tools/                Launcher, bootstrap, provider and local-model scripts
+    ├── skills/               Built-in agent skills
+    ├── tests/                Automated test suite
+    ├── docs/                 Screenshots and documentation assets
+    ├── models/               Local .gguf model files
+    ├── data/                 Settings, sessions, attachments, logs (created at run time)
+    └── engine/               Portable Node.js and pinned runtime (created at run time)
 ```
-
-`SnokCode/data/` and `SnokCode/engine/` are generated locally and ignored by Git. Upgrading from an older flat layout is automatic: the launchers move an old `data/` and `engine/` next to them into `SnokCode/` the first time they run. Run the tests with `cd SnokCode && npm test`.
-
-## Main Menu Options
-
-Run `START.bat` or `start.sh` to open:
-
-```text
-1  Open studio dashboard
-2  Launch Claude Code terminal
-3  Configure providers
-4  Set up local models
-5  Repair / update pinned runtime
-6  Roll back runtime
-```
-
-Pressing Enter selects the dashboard.
 
 ---
 
-## Supported AI Providers
+## AI Providers, Accounts & Models
 
-| Provider | Connection | Get Started |
-|---|---|---|
-| **NVIDIA NIM** | Chat Completions adapter | [build.nvidia.com](https://build.nvidia.com) |
-| **DeepSeek** | Anthropic-compatible API | [platform.deepseek.com](https://platform.deepseek.com) |
-| **OpenRouter** | Anthropic-compatible API | [openrouter.ai](https://openrouter.ai) |
-| **Google Gemini** | Chat Completions adapter | [aistudio.google.com](https://aistudio.google.com) |
-| **Anthropic Claude** | Native Messages API / terminal login | [console.anthropic.com](https://console.anthropic.com) |
-| **OpenAI** | Chat Completions adapter | [platform.openai.com](https://platform.openai.com) |
-| **Ollama** | Local Anthropic-compatible endpoint | [ollama.com](https://ollama.com) |
-| **LM Studio** | Local Anthropic-compatible endpoint | [lmstudio.ai](https://lmstudio.ai) |
-| **Groq** · **Cerebras** · **Mistral AI** · **SambaNova** · **Hugging Face** | Chat Completions adapter (free tiers available) | [console.groq.com](https://console.groq.com) · [cloud.cerebras.ai](https://cloud.cerebras.ai) · [console.mistral.ai](https://console.mistral.ai) · [cloud.sambanova.ai](https://cloud.sambanova.ai) · [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) |
-| **Together AI** · **Fireworks AI** · **xAI** | Chat Completions adapter | [together.ai](https://www.together.ai) · [fireworks.ai](https://fireworks.ai) · [x.ai](https://x.ai) |
-| **Custom API** | Chat Completions or Responses API | Provider base URL + optional API key |
+Open **Settings → AI provider & model** or click the connection pill in the top bar.
 
-Every saved provider stays saved; switch between them any time from the model picker next to the message box. Switching keeps the same chat and replays its history to the new model.
+### Multiple accounts for one provider
 
-> **Non-Claude models are experimental and are not supported by Anthropic.** Tool calling, images, context limits, resume behavior, and other Claude Code features depend on the selected model and provider.
+1. Choose a provider in the provider grid.
+2. Fill in the connection form.
+3. Optionally enter an **Account name** (for example `Work`, `Personal`, or `Local server`).
+4. Press **Save connection**.
+5. Press **Add account** to create another account for the same provider — including another **Custom API** endpoint.
 
-## Custom OpenAI-Compatible Provider
+The **Saved accounts** card lists every account for the selected provider. From there you can **Edit**, **Use** (make active), or delete an account. Each account has its own credential, base URL, adapter settings, context window, and model list.
 
-OpenAI-compatible providers can use:
+### Multiple models for one account
 
-- **Built-in** — streaming Chat Completions with tools and image support
-- **External claude-adapter** — native/XML tool modes and optional model aliases; no image support
-- **Responses API** — `/responses` support with incremental text and tool-argument streaming
+- Enter a model identifier in **Primary model**, or press **Discover models** to query the provider.
+- Tick the models you want in the checklist, or use **Select all** / **Clear**.
+- Selected models appear as removable chips and are shown in the composer model picker grouped under their account.
+- Switching models in the composer keeps the current chat history when possible; switching to another provider/account replays recent context automatically.
 
-All adapters bind only to `127.0.0.1` and use a fresh local token for every run.
+### Custom API endpoints
 
----
+Custom API supports multiple endpoints and accounts with:
 
-## LM Studio Setup
+- **Built-in** Chat Completions adapter
+- **External `claude-adapter`** with native or XML tool mode and model aliases
+- **Responses API** adapter (`/responses`)
 
-1. Download and load a tool-capable model in LM Studio.
-2. Open **Developer → Local Server**.
-3. Start the server.
-4. In SnokCode-AI, choose **LM Studio**.
-5. Keep `http://127.0.0.1:1234` unless you changed the server address.
-6. Discover the loaded model or enter its exact identifier.
-
-LM Studio is managed by its own application. The dashboard connects to its running local server.
+Remote endpoints must use HTTPS. Local HTTP endpoints are allowed only for loopback addresses (`localhost`, `127.0.0.1`, `[::1]`).
 
 ---
 
 ## Auto:FREE
 
-**Settings → System → Auto:FREE** finds the free models offered by the providers you saved (free tiers of Groq, Google Gemini, Cerebras, Mistral, SambaNova, Hugging Face and NVIDIA; OpenRouter `:free` models; and your local Ollama/LM Studio models), ranks them, and lets you reorder or switch them off. Choose **Use Auto:FREE** (or pick "Auto:FREE" in the model picker). Each message then runs on the best available free model. When a free quota is used up, a credit runs out, a key is rejected, a model disappears, a provider fails or a model stops answering, SnokCode AI pauses that model for a while (30 minutes for quota, longer for credit or credentials, a few minutes for outages) and continues the same message on the next one, with the conversation carried over. Rules:
+Auto:FREE is a virtual provider that finds free models offered by your saved providers, ranks them, and switches automatically when a free quota is used up or a model stops answering.
 
-- It only retries automatically while the failed attempt did nothing yet (no reply, no tool run), so no action is ever repeated. If a model fails after it started working, the error is shown and the model is paused.
-- Local models rank last: they never run out, so they are the safety net.
-- Rankings are heuristics (model size and family, provider reliability). Your manual order always wins.
+### How it works
 
-## Hardware lights
+- **Discovers** free tiers, OpenRouter `:free` models, and local models from your saved providers.
+- **Ranks** reliable cloud free tiers first, OpenRouter free models next, and local models last as a safety net.
+- **Fails over** automatically on quota, credit, credential, missing-model, outage, or timeout errors.
+- **Pauses** unavailable models with a cool-down and resumes them later.
 
-**Settings → System → Hardware** shows your processor, memory and graphics card (NVIDIA through `nvidia-smi`, Apple silicon, AMD on Linux, and names on Windows). Models everywhere in the dashboard get a light: **green** means this computer can run it (GPU, GPU plus RAM, or CPU only), **red** means it needs more memory than the computer has, and **blue** means the model is loaded and running now. Hover a light for the reason. The estimate is the file size plus about 10% and 0.6 GB for context; it is a guide, not a guarantee.
+### Controls
 
-## Search and download models
+- **Auto-select newly discovered free models** — when enabled, newly discovered models are automatically enabled in the ranking.
+- **Enable all / Disable all** — turn every discovered free model on or off.
+- **Use Auto:FREE** — make Auto:FREE the active provider.
+- **Discover free models** — refresh the ranking.
+- **Resume paused models** — clear cool-downs.
+- Per-model switches and up/down arrows let you fine-tune the order.
 
-**System → Model sites** searches **Hugging Face** (GGUF files) and the **Ollama library**. Pick a version: each shows its exact size and a green/red light. 
-
-- Hugging Face files are saved in `SnokCode/models/<owner>__<repo>/` with a resumable downloader: a `.part` file, `Range` requests, automatic retries, stall detection, a free-disk-space check, and a SHA-256 check before the file is kept. After an interruption, a closed window or a restart, press **Resume** and it continues from the bytes already on disk. Gated models need a Hugging Face token: start the app with an `HF_TOKEN` environment variable.
-- Ollama library models are pulled by your local Ollama (which resumes partly downloaded layers); the percentage is the real total over all layers.
-- Progress appears at the bottom right with an exact percentage, size, speed and time left. A finished download hides itself; a paused or failed one stays with a warning that says why and offers Resume or Cancel. Downloads run on the server, so reloading the page does not stop them.
-
-## Your models folder
-
-Copy `.gguf` files into `SnokCode/models/` (or download them with the search). **System → Your model files** lists them with lights. **Use** imports a file into the bundled Ollama (once) and loads it into memory, selects it, and moves the current chat to it. Vision projector files (`mmproj-*`) are not listed as models.
-
-## Terminal button
-
-The button at the top right opens your system's terminal in the project folder: Windows Terminal or PowerShell on Windows, Terminal on macOS, or the first terminal found on Linux. Its icon changes with the host system.
-
-## Skills
-
-**Settings → Skills** lists every skill with an on/off switch. Built-in skills live in `SnokCode/skills/`; to add your own, create `SnokCode/data/skills/<name>/SKILL.md` that starts with `name:` and `description:`. Enabled skills are offered to the agent in its system prompt (a short list, to spare small models' context); the agent opens a skill's `SKILL.md` when your request matches, or when you start a message with `/<name>`, for example `/code-review src/`.
-
-This release installs and enables, from `claude-code-desktop-reference.md`:
-
-| Group | Skills |
-|---|---|
-| Built-in commands | `/doctor` `/code-review` `/debug` `/batch` `/loop` `/claude-api` `/run` `/verify` `/workflow-authoring` `/design` `/skill-doctor` `/deep-research` |
-| Community skills | `testing-assistant` `security-auditor` `performance-optimizer` `api-designer` `database-assistant` `documentation-writer` `git-workflow` `codebase-documenter` |
-| Always on | `work-cycle` (understand, plan, execute, review, verify) and `snok-designer-v1` |
-
-These were **written for SnokCode AI from the descriptions in the reference file**; they are not copies of Anthropic's own skills. What from the reference could not be integrated: the desktop app's visual diff, app previews, pull-request monitoring and parallel sessions with Git isolation (graphical features of that app), language-server (LSP) navigation, computer use, Routines (they run on Anthropic's servers), Hooks and MCP connectors. The file, search, command and web tools of the official Claude Code runtime are available as before, under the permission modes of the message box.
-
-## Themes and colours
-
-**Settings → Appearance** has seven colour themes (Classic, Ocean, Forest, Sunset, Rose, Midnight and `snok-designer`), each with a dark and a light variant, a dark/light switch, and an accent colour picker. The `snok-designer` theme uses the colour tokens, 18 px radii, pill buttons and floating sidebar from the `snok-designer-v1` skill.
-
-## Recommended models
-
-**System → Ready-made models** downloads LFM3 1.7B (text and agent work), LFM3 VL 2B (images), LFM3 Audio 2B (voice) and d1 2B (decisions) into Ollama in one click each, about 4.9 GB for all four. Text-only chat needs just the 1.10 GB text model. LFM3 needs a runtime with LFM3 support; update Ollama if it reports an unknown architecture.
-
-## Snok Agent AI Team
-
-A team of cooperating agents is **under development (قيد التطوير)**. Its section already exists in Settings.
-
-## Versioning
-
-The version lives in `SnokCode/package.json` and is shown in the window title, the sidebar and the terminal menu. After each change run `npm run bump` inside `SnokCode/`: it raises the version by 1 (`6.0.0` → `7.0.0`), so **SnokCode AI 6** becomes **SnokCode AI 7**. Release files are named `SnokCode-AI_v<number>.zip`.
-
-Repository: https://github.com/techjarves/ClaudeCode-Portable.git
-
-* * *
-
-## Local Ollama Models
-
-Run the interactive portable setup:
-
-```bash
-bash start.sh local-setup
-```
-
-```powershell
-.\START.bat local-setup
-```
-
-Local inference needs enough RAM/VRAM, a useful context window, and a model capable of tool calling. Model downloads can require several gigabytes.
+State is stored in `SnokCode/data/autofree.json`.
 
 ---
 
-## Portable Runtime
+## Sessions, Favorites & Sub-Conversations
 
-| Component | Pinned Version |
+- **Rename** any session from the sidebar pencil button or the top bar rename button.
+- **Favorite** sessions with the star button; favorites appear in a dedicated **Favorites** section at the top of the sidebar.
+- **Sub-conversations** — press the folder-plus button on a session to create a linked child conversation. A parent session with children becomes a collapsible folder named after the session, containing all linked sub-conversations.
+- **Search** matches session titles and keeps ancestors/descendants visible.
+- **Delete** removes the dashboard transcript while retaining runtime session files.
+- **Shared native history** — GUI and terminal sessions use real runtime conversation IDs and can resume the same history.
+
+---
+
+## Appearance
+
+Open **Settings → Appearance**:
+
+- **Default palette:** `snok-designer` (SnokOS design system tokens)
+- **Additional palettes:** Classic, Ocean, Forest, Sunset, Rose, Midnight
+- **Dark / light mode** toggle
+- **Custom accent colour** picker with reset-to-theme
+
+---
+
+## Local Models & Downloads
+
+Open **System diagnostics**:
+
+- **Ollama** — start/stop an owned server, pull models, and inspect installed models.
+- **Hardware lights** — green = can run here, red = not enough hardware, blue = running now.
+- **Models folder** (`SnokCode/models`) — every `.gguf` file is listed; press **Use** to import, load, and select it.
+- **Recommended models** — one-click downloads for ready-made local models.
+- **Search & download** — search Hugging Face and the Ollama library, choose a quantization, and download with resume support.
+- **Download tray** — exact percentage, progress bar, pause/resume/cancel, and clear failure reasons.
+
+---
+
+## Version Management & Updates
+
+Open **Settings → Version management**:
+
+- **Update source:** [github.com/SnokOS/SnokCode_AI](https://github.com/SnokOS/SnokCode_AI)
+- **Check for app updates** — compares the installed version with the latest version in `SnokCode/package.json` on the `main` branch.
+- **Download & apply update** — updates from the `SnokOS/SnokCode_AI` repository. If the project is a Git checkout, it uses a fast-forward pull; otherwise it downloads and extracts the branch archive. Your `data/`, `engine/`, `models/`, and `node_modules/` folders are preserved.
+- **Runtime version** — repair/apply the pinned runtime or roll back to the previous working copy.
+
+### CLI commands
+
+```bash
+cd SnokCode
+npm start                                  # Start the studio dashboard
+node tools/launcher.mjs check-update       # Check for app updates
+node tools/launcher.mjs app-update         # Download & apply app update
+node tools/launcher.mjs status             # Runtime status
+node tools/launcher.mjs install            # Install/repair pinned runtime
+node tools/launcher.mjs rollback           # Roll back runtime
+```
+
+After applying an app or runtime update, restart Snok Code AI.
+
+---
+
+## Skills & Snok Agent AI Team
+
+- **Skills** — enable or disable built-in and user skills in **Settings → Skills**. Built-in skills include `snok-designer-v1`, enabled by default. Add your own by placing a folder with a `SKILL.md` inside `SnokCode/data/skills`.
+- **Snok Agent AI Team** — a team of cooperating AI agents (planner, coder, reviewer) is under development and will appear in Settings when ready.
+
+---
+
+## Configuration & Data
+
+| Path | Purpose |
 |---|---|
-| **Node.js** | `24.21.0` |
-| **Claude Code** | `2.1.247` |
-| **Claude Agent SDK** | `0.3.247` |
-| **claude-adapter** | `2.2.1` |
+| `SnokCode/data/settings.json` | Provider accounts, active profile, credentials, model lists |
+| `SnokCode/data/sessions/` | Dashboard session records and transcripts |
+| `SnokCode/data/attachments/` | Session attachments |
+| `SnokCode/data/autofree.json` | Auto:FREE ranking, enabled flags, auto-select setting, cool-downs |
+| `SnokCode/data/skills/` | User skills |
+| `SnokCode/data/logs/` | Redacted runtime and dashboard logs |
+| `SnokCode/engine/` | Portable Node.js, pinned runtime, and Agent SDK |
+| `SnokCode/models/` | Local `.gguf` model files |
 
-Each OS/architecture stores its own runtime under `SnokCode/engine/`. Windows, macOS, Linux x64, and Linux ARM64 installations can coexist and are reused after their first download.
-
-Linux drives that cannot create symbolic links—including common NTFS USB mounts—automatically use a link-free Node/npm layout. npm binary links are disabled because the launcher resolves the verified package executable directly. The same install flow avoids npm 10.9.8's Windows save-step crash.
-
-Use menu options 5 and 6 to repair, update, or roll back the pinned runtime.
+Credentials are stored locally in the portable data folder and are never shown in logs.
 
 ---
 
 ## Security & Privacy
 
-- Dashboard and adapter servers bind to `127.0.0.1` only.
-- Dashboard APIs require a fresh access token printed at launch.
-- Provider credentials are excluded from normal bootstrap/configuration responses.
-- API keys are stored as plaintext in portable `SnokCode/data/settings.json`; protect the drive.
-- Uploaded attachments remain inside private per-session folders under `SnokCode/data/`.
-- Markdown is sanitized before rendering.
-- Unrestricted mode requires explicit confirmation.
-- Prompts and relevant project content are sent to the provider you select.
-
-Official account login and subprocess tools may still use operating-system facilities. This project is portable for app-owned files, but it is not a guaranteed zero-footprint sandbox.
+- The dashboard binds to localhost and requires a per-run token.
+- Cross-origin requests, DNS rebinding, and unauthenticated API calls are rejected.
+- Credentials are redacted from logs and never returned by the public config API.
+- Remote provider endpoints must use HTTPS; plain HTTP is allowed only for loopback addresses.
+- Your selected provider receives your prompts and relevant project content.
+- Snok Code AI is an independent interface by SnokOS and is not an official Anthropic product.
 
 ---
 
-## System Requirements
+## Development & Testing
 
-| Platform | Requirement |
+```bash
+cd SnokCode
+npm run check    # JavaScript syntax and runtime reference checks
+npm test         # Full automated test suite
+npm run smoke    # Real runtime + SDK smoke test with a local scripted provider
+```
+
+Requirements: **Node.js 22 or newer** (the portable launcher bundles Node.js 24.21.0).
+
+---
+
+## About SnokOS
+
+**SnokOS** — *Build The Future With SnokOS*
+
+SnokOS is a technology company specializing in web development, software engineering, and system architecture. The team designs and builds websites, software, and systems of all kinds while supporting open-source solutions.
+
+### Services
+
+- 🌐 **Web Development** — modern, responsive websites built with cutting-edge technologies
+- 💻 **Software Development** — custom software tailored to your requirements and workflows
+- ⚙️ **System Design** — scalable architecture and infrastructure design
+- 🔓 **Open Source** — supporting open-source projects and communities worldwide
+
+### Contact & Links
+
+| | |
 |---|---|
-| **Windows** | Windows 10 or later, PowerShell, and internet for first setup |
-| **Linux** | Bash, `curl`, `tar`, glibc, and internet for first setup |
-| **macOS** | Bash, `curl`, `tar`, and internet for first setup |
+| **Developer** | Mahez Ben Mohammed |
+| **Website** | [https://snokos.github.io/SnokOS/](https://snokos.github.io/SnokOS/) |
+| **GitHub** | [https://github.com/SnokOS](https://github.com/SnokOS) |
+| **Repository** | [https://github.com/SnokOS/SnokCode_AI](https://github.com/SnokOS/SnokCode_AI) |
+| **Email** | [SnokSoft@gmail.com](mailto:SnokSoft@gmail.com) |
+| **Phone** | +216 26 360 802 |
+| **Location** | Tunis, Tunisia |
 
-Git is useful for agent-driven repository operations. Alpine/musl Linux is not supported by the bundled Node.js bootstrap.
-
----
-
-## Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| `Cannot create symlink ... Operation not permitted` on Linux USB | Pull the latest version and start again. NTFS/link-free mode is detected automatically. |
-| `Cannot read properties of undefined (reading 'spec')` on Windows | Pull the latest version. Runtime installation now uses `--save=false`. |
-| `Error: claude native binary not installed` on a pen drive | Pull the latest version and run option 5 (repair). The installer now detects the leftover placeholder and copies the native binary without hardlinks, which FAT32/exFAT drives block. |
-| Node.js download looks stuck on Windows | Pull the latest version. `START.bat` now shows live progress with percent, MB downloaded, MB/s, and ETA, and retries interrupted downloads. |
-| `Invalid session ID` after using terminal mode on Windows | Pull the latest version. Windows Claude history paths are now parsed correctly. |
-| "An installation is already running" | Fixed: an abandoned `install.lock` is now cleared automatically (dead process, or older than a few minutes). If it still appears, close other START windows and try again. |
-| Runtime installation was interrupted | Run option 5 or `start.sh install`. The previous verified runtime is preserved. |
-| Dashboard says disconnected | Use the newest tokenized URL printed by the currently running launcher. |
-| Port 3000 is already in use | Stop the earlier dashboard or set `PORTABLE_AI_PORT` before launching. |
-| Provider rejects the request | Read the full provider error shown in the chat and verify model/tool compatibility. |
-| Image says `Unsupported content: image` | Choose a vision-capable model and the Built-in or Responses adapter. |
-| Ollama or LM Studio is unavailable | Start the local model server and verify its base URL before discovering models. |
-| USB installation is slow | Use a USB 3.x drive/port and allow the first runtime installation to finish. |
+The same information is available inside the app in **Settings → About SnokOS**.
 
 ---
 
-## License
+## License & Credits
 
-MIT — use it, fork it, ship it.
+- **Snok Code AI** is licensed under the **MIT License** — see [SnokCode/LICENSE](SnokCode/LICENSE).
+- Built by **SnokOS** — Mahez Ben Mohammed.
+- Anthropic's official agent runtime and Agent SDK, `claude-adapter`, and other dependencies keep their own licenses and terms.
+- Snok Code AI is an independent interface and is not an official Anthropic product.
 
-Claude Code, the Agent SDK, and other dependencies keep their own licenses and terms. SnokCode-AI is an independent interface and is not an official Anthropic product.
+---
+
+<p align="center"><strong>Snok Code AI</strong> · One USB. Any Model. · <a href="https://snokos.github.io/SnokOS/">SnokOS</a> · Build The Future With SnokOS</p>
