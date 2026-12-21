@@ -14,7 +14,7 @@
 
 **Watch the setup & demo video:** [https://youtu.be/xPfZyV20_RY](https://youtu.be/xPfZyV20_RY)
 
-[![SnokCode AI Demo](https://img.youtube.com/vi/xPfZyV20_RY/maxresdefault.jpg)](https://youtu.be/xPfZyV20_RY)
+[![SnokCode AI Demo](https://github.com/SnokOS/SnokCode_AI/blob/main/SnokCode/docs/images/Snok_Code_AI_One_USB_Any_Model.png)](https://youtu.be/xPfZyV20_RY)
 
 ---
 
