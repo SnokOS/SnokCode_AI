@@ -66,6 +66,9 @@ Everything stays inside the project folder:
 ### Provider Settings
 
 ![Snok Code AI provider settings](SnokCode/docs/images/provider-settings.png)
+![Snok Code AI provider settings](SnokCode/docs/images/provider-settings-02.png)
+![Snok Code AI provider settings](SnokCode/docs/images/provider-settings-03.png)
+![Snok Code AI provider settings](SnokCode/docs/images/provider-settings-04.png)
 
 ### Snok Code AI Terminal
 
