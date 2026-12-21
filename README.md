@@ -12,7 +12,7 @@
 
 **Website:** [snokos.github.io/SnokOS](https://snokos.github.io/SnokOS/) · **GitHub:** [github.com/SnokOS](https://github.com/SnokOS) · **Repository:** [github.com/SnokOS/SnokCode_AI](https://github.com/SnokOS/SnokCode_AI)
 
-**Watch the setup & demo video:** [https://youtu.be/xPfZyV20_RY](https://youtu.be/xPfZyV20_RY)
+**Watch the setup & demo video:** [https://www.youtube.com/@SnokSoftware-ph8vj](https://www.youtube.com/@SnokSoftware-ph8vj)
 
 [![SnokCode AI Demo](https://github.com/SnokOS/SnokCode_AI/blob/main/SnokCode/docs/images/Snok_Code_AI_One_USB_Any_Model.png)](https://youtu.be/xPfZyV20_RY)
 
