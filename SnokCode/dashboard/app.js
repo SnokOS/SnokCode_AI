@@ -182,33 +182,57 @@ $('#settings-providers').onclick=()=>setPage('providers');$('#settings-system').
 $$('[data-back-settings]').forEach(button=>button.onclick=()=>setPage('settings'));
 function selectableProfiles(){return Object.entries(state.config.profiles||{}).filter(([id,p])=>state.providers[baseProviderId(id,p)]&&p.auth!=='login');}
 function renderModelSwitcher(){
-  const select=$('#composer-model'),profiles=selectableProfiles();
+  const button=$('#composer-model'),menu=$('#composer-model-menu'),label=$('#composer-model-label'),profiles=selectableProfiles();
+  const wasOpen=!menu.hidden;
   const currentProfileId=state.current?.profileId||state.current?.provider||state.config.active;
   const currentModel=state.current?.model;
-  let options='',selectedValue='',hasSelected=false;
+  let options='',selectedLabel='',hasSelected=false;
   for(const [id,p] of profiles){
-    const baseId=baseProviderId(id,p),preset=state.providers[baseId],isAuto=baseId==='autofree';
+    const baseId=baseProviderId(id,p),isAuto=baseId==='autofree';
     const models=profileModels(p);
     const items=[...new Set([...models,...(id===currentProfileId&&currentModel&&!isAuto?[currentModel]:[])])];
     if(!items.length&&p.model)items.push(p.model);
     const groupLabel=isAuto?'Auto:FREE':profileLabel(id,p);
-    options+=`<optgroup label="${escape(groupLabel)}">`;
+    options+=`<div class="composer-model-group" role="group" aria-label="${escape(groupLabel)}"><div class="composer-model-group-label">${escape(groupLabel)}</div>`;
     for(const model of items){
       const isCurrentAuto=isAuto&&id===currentProfileId;
       const selected=isAuto?isCurrentAuto:(id===currentProfileId&&(model===currentModel||(!currentModel&&model===p.model)));
       const light=baseId==='ollama'?lightFor(model):null,dot=light?`${LIGHT_EMOJI[lightState({state:light.state},light.running)]} `:'';
       const text=isAuto?`Auto:FREE · ${isCurrentAuto&&currentModel&&currentModel!=='auto'?currentModel:'best free model'}`:`${model||'Model not selected'}`;
       const value=JSON.stringify([id,model]);
-      if(selected){selectedValue=value;hasSelected=true;}
-      options+=`<option value="${escape(value)}" ${selected?'selected':''}>${escape(dot+text)}</option>`;
+      if(selected){selectedLabel=dot+text;hasSelected=true;}
+      options+=`<button type="button" class="composer-model-option" role="option" aria-selected="${selected}" data-model-value="${escape(value)}" title="${escape(text)}"><span class="composer-model-option-text">${escape(dot+text)}</span><span class="composer-model-check">${icon('check')}</span></button>`;
     }
-    options+='</optgroup>';
+    options+='</div>';
   }
-  select.innerHTML=profiles.length?`${hasSelected?'':'<option value="">Choose a model</option>'}${options}`:'<option value="">Configure a model</option>';
-  if(hasSelected)select.value=selectedValue;
-  select.disabled=!profiles.length||state.running||!!state.current?.legacy;
-  select.title=state.running?'Stop the active turn before switching models':state.current?.legacy?'Legacy sessions are read-only':'Switching keeps this chat and continues it on the chosen model';
+  menu.innerHTML=profiles.length?options:'<p class="composer-model-empty">Configure a model in Settings to choose one here.</p>';
+  label.textContent=profiles.length?(hasSelected?selectedLabel:'Choose a model'):'Configure a model';
+  const disabled=!profiles.length||state.running||!!state.current?.legacy;
+  const open=wasOpen&&!disabled;
+  button.disabled=disabled;button.setAttribute('aria-expanded',String(open));menu.hidden=!open;
+  button.title=state.running?'Stop the active turn before switching models':state.current?.legacy?'Legacy sessions are read-only':'Switching keeps this chat and continues it on the chosen model';
+  $$('.composer-model-option',menu).forEach(option=>option.onclick=()=>{
+    closeModelMenu(true);
+    let profileId='',model='';
+    try{[profileId,model]=JSON.parse(option.dataset.modelValue||'[]');}catch{return;}
+    switchComposerModel(profileId,model);
+  });
 }
+function closeModelMenu(focus=false){const menu=$('#composer-model-menu');if(!menu)return;menu.hidden=true;$('#composer-model').setAttribute('aria-expanded','false');if(focus)$('#composer-model').focus();}
+function openModelMenu(){
+  const button=$('#composer-model'),menu=$('#composer-model-menu');if(button.disabled)return;
+  menu.hidden=false;button.setAttribute('aria-expanded','true');
+  (menu.querySelector('.composer-model-option[aria-selected="true"]')||menu.querySelector('.composer-model-option'))?.focus();
+}
+$('#composer-model').onclick=()=>$('#composer-model-menu').hidden?openModelMenu():closeModelMenu(true);
+$('#composer-model').onkeydown=e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();openModelMenu();}};
+document.addEventListener('click',e=>{if(!e.target.closest('.composer-model-control'))closeModelMenu();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#composer-model-menu').hidden){e.preventDefault();closeModelMenu(true);}});
+$('#composer-model-menu').addEventListener('focusout',e=>{if(!e.currentTarget.parentElement.contains(e.relatedTarget))closeModelMenu();});
+$('#composer-model-menu').onkeydown=e=>{
+  const options=$$('.composer-model-option',$('#composer-model-menu')),i=options.indexOf(document.activeElement);
+  if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const next=options[e.key==='Home'?0:e.key==='End'?options.length-1:(i+(e.key==='ArrowDown'?1:options.length-1))%options.length];next?.focus();}
+};
 const tokenCount=value=>{const n=Number(value);if(!Number.isFinite(n))return '—';if(n>=1000000)return `${(n/1000000).toFixed(n>=10000000?0:1)}m`;if(n>=1000)return `${Math.round(n/1000)}k`;return String(Math.round(n));};
 function renderContextMeter(usage=state.current?.usage){
   const context=state.current||profile()||{},used=Number(usage?.input_tokens),limit=Number(context.contextWindow),meter=$('#context-meter');
@@ -326,21 +350,19 @@ async function chooseWorkspace(){
   }
 }
 $('#workspace-picker').onclick=()=>state.page==='studio'?chooseWorkspace():state.page==='settings'?setPage('studio'):setPage('settings');$('#composer-workspace').onclick=chooseWorkspace;
-$('#composer-model').onchange=async()=>{
-  let profileId='',model='';
-  try{[profileId,model]=JSON.parse($('#composer-model').value||'[]');}catch{return;}
+async function switchComposerModel(profileId,model){
   if(!profileId)return;
   const currentProfileId=state.current?.profileId||state.current?.provider||state.config.active;
   const currentModel=state.current?.model||state.config.profiles[state.config.active]?.model;
   const isAuto=baseProviderId(profileId,state.config.profiles[profileId])==='autofree';
-  if(profileId===currentProfileId&&(isAuto||!model||model===currentModel))return;
+  if(profileId===currentProfileId&&(isAuto||!model||model===currentModel)){$('#prompt').focus();return;}
   try{
     const kept=await switchChatProvider(profileId,model);
     const p=state.config.profiles[profileId]||{},label=profileLabel(profileId,p);
     const shown=kept?state.current.model:(model||p.model);
     toast(kept?`This chat now uses ${label} · ${shown}. History kept.`:`New chat will use ${label} · ${shown}.`);$('#prompt').focus();
   }catch(error){renderModelSwitcher();toast(error.message);}
-};
+}
 $('#open-folder').onclick=chooseWorkspace;
 async function ensureSession(){
   if(state.current)return true;
@@ -1025,10 +1047,10 @@ $('#autofree-use').onclick=()=>busy($('#autofree-use'),async()=>{
 // ---- Terminal button (icon follows the host system) --------------------------------
 function setupTerminal(platform=''){
   const kind=platform.startsWith('win32')?'windows':platform.startsWith('darwin')?'macos':'linux';
-  const label={windows:'Open PowerShell in the project folder',macos:'Open Terminal in the project folder',linux:'Open a terminal in the project folder'}[kind];
+  const label={windows:'Open Snok Code AI terminal (PowerShell) in the project folder',macos:'Open Snok Code AI terminal in the project folder',linux:'Open Snok Code AI terminal in the project folder'}[kind];
   $('#terminal-icon').innerHTML=icon(`terminal-${kind}`);$('#open-terminal').title=label;$('#open-terminal').setAttribute('aria-label',label);
 }
-$('#open-terminal').onclick=()=>api('/api/terminal',{workspace:state.current?.workspace||state.workspace||''}).then(r=>toast(`Opened ${r.terminal}.`)).catch(e=>toast(e.message));
+$('#open-terminal').onclick=()=>api('/api/terminal',{workspace:state.current?.workspace||state.workspace||''}).then(r=>toast(`Opened Snok Code AI terminal in ${r.terminal}.`)).catch(e=>toast(e.message));
 
 // ---- Version management & SnokOS info ----------------------------------------------
 function renderUpdateInfo(info){

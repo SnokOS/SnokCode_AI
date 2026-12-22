@@ -168,6 +168,15 @@ chmod +x start.sh
 
 On first launch, the project downloads checksum-verified Node.js and installs the pinned official runtime packages inside `SnokCode/engine/`. Every later launch reuses that installation.
 
+### Desktop Shortcuts
+
+Create shortcuts for both the studio dashboard and the Snok Code AI terminal:
+
+- **Linux:** run `bash SnokCode/tools/install_shortcuts.sh`. It installs **SnokCode AI** and **SnokCode AI Terminal** shortcuts in your applications menu and on the Desktop.
+- **Windows:** double-click `SnokCode\tools\Create_Windows_Shortcuts.bat` (or run `SnokCode\tools\install_windows_shortcuts.ps1` in PowerShell). It creates **SnokCode AI** and **SnokCode AI Terminal** shortcuts on the Desktop and in the Start Menu.
+
+The dashboard terminal button also launches the Snok Code AI terminal (Claude Code CLI) directly in the selected project folder.
+
 ---
 
 ## Project Structure

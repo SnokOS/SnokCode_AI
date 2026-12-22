@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const sites = await import('../lib/model-sites.mjs');
-const { openTerminal, terminalKind } = await import('../lib/terminal.mjs');
+const { openTerminal, snokTerminalCommand, terminalKind } = await import('../lib/terminal.mjs');
 const temp = mkdtempSync(join(tmpdir(), 'snokcode-sites-tests-'));
 test.after(() => rmSync(temp, { recursive: true, force: true }));
 
@@ -60,4 +60,15 @@ test('the terminal opens in the folder with the host system program, trying alte
   log = []; assert.deepEqual(await openTerminal(temp, { platform: 'linux', spawnFn: fakeSpawn(['konsole'], log) }), { terminal: 'konsole' }); assert.deepEqual(log.map(l => l[0]), ['x-terminal-emulator', 'gnome-terminal', 'konsole']); assert.deepEqual(log[2][1], ['--workdir', temp]);
   await assert.rejects(openTerminal(temp, { platform: 'linux', spawnFn: fakeSpawn([], []) }), /No terminal program was found/); await assert.rejects(openTerminal(join(temp, 'missing'), { platform: 'linux', spawnFn: fakeSpawn(['xterm'], []) }), /does not exist/);
   assert.deepEqual(['win32', 'darwin', 'linux', 'freebsd'].map(terminalKind), ['windows', 'macos', 'linux', 'linux']);
+});
+test('the terminal can launch the Snok Code AI CLI command in the workspace', async () => {
+  const command = ['bash', '/app/start.sh', 'cli'];
+  let log = []; assert.deepEqual(await openTerminal(temp, { platform: 'linux', spawnFn: fakeSpawn(['konsole'], log), command }), { terminal: 'konsole' });
+  assert.deepEqual(log[0][1], ['-e', ...command]); assert.deepEqual(log[2][1], ['--workdir', temp, '-e', ...command]);
+  log = []; await openTerminal(temp, { platform: 'linux', spawnFn: fakeSpawn(['gnome-terminal'], log), command }); assert.deepEqual(log[1][1], [`--working-directory=${temp}`, '--', ...command]);
+  log = []; assert.deepEqual(await openTerminal(temp, { platform: 'win32', spawnFn: fakeSpawn(['wt.exe'], log), command: ['powershell.exe', '-NoExit'] }), { terminal: 'Windows Terminal' }); assert.deepEqual(log[0][1], ['-d', temp, 'powershell.exe', '-NoExit']);
+  log = []; assert.deepEqual(await openTerminal(temp, { platform: 'darwin', spawnFn: fakeSpawn(['osascript'], log), command }), { terminal: 'Terminal' }); assert.equal(log[0][0], 'osascript'); assert.match(log[0][1].join(' '), /start\.sh/);
+  const linux = snokTerminalCommand('linux'), windows = snokTerminalCommand('win32');
+  assert.equal(linux[0], 'bash'); assert.match(linux[1], /start\.sh$/); assert.equal(linux[2], 'cli');
+  assert.equal(windows[0], 'powershell.exe'); assert.match(windows.at(-1), /START\.bat.* cli$/);
 });

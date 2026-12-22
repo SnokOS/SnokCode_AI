@@ -29,7 +29,7 @@ test('lights are green, red and blue and the progress bar uses water colours', (
 test('the root of the project holds only the launchers and the markdown files; everything else is in SnokCode', () => {
   const root = new URL('../../', import.meta.url);
   const entries = readdirSyncSafe(root).filter(n => !n.startsWith('.'));
-  assert.deepEqual(entries.sort(), ['CHANGELOG.md', 'README.md', 'RESUME.bat', 'START.bat', 'SnokCode', 'resume.sh', 'start.sh'].sort());
+  assert.deepEqual(entries.sort(), ['CHANGELOG.md', 'LICENSE', 'README.md', 'RESUME.bat', 'START.bat', 'SnokCode', 'resume.sh', 'start.sh'].sort());
 });
 import { readdirSync } from 'node:fs';
 function readdirSyncSafe(url) { try { return readdirSync(url); } catch { return []; } }

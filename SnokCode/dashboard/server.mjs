@@ -22,7 +22,7 @@ import * as freeModule from '../lib/autofree.mjs';
 import { detectHardware, assessModel } from '../lib/hardware.mjs';
 import { DownloadManager } from '../lib/downloads.mjs';
 import * as siteModule from '../lib/model-sites.mjs';
-import { openTerminal } from '../lib/terminal.mjs';
+import { openTerminal, snokTerminalCommand } from '../lib/terminal.mjs';
 import { basename } from 'node:path';
 import { sessionTranscript } from '../lib/transcript.mjs';
 import { pickWorkspace } from '../lib/workspace-picker.mjs';
@@ -204,7 +204,7 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
       }
       const dl=url.pathname.match(/^\/api\/downloads\/([\w-]+)\/(pause|resume|cancel)$/);
       if(dl&&req.method==='POST')return json(res,200,downloads[dl[2]](dl[1]));
-      if(url.pathname==='/api/terminal'&&req.method==='POST'){let cwd=ROOT;if(typeof body.workspace==='string'&&body.workspace){try{if(statSync(body.workspace).isDirectory())cwd=body.workspace;}catch{}}return json(res,200,await terminal(cwd));}
+      if(url.pathname==='/api/terminal'&&req.method==='POST'){let cwd=ROOT;if(typeof body.workspace==='string'&&body.workspace){try{if(statSync(body.workspace).isDirectory())cwd=body.workspace;}catch{}}return json(res,200,await terminal(cwd,{command:snokTerminalCommand()}));}
       if(url.pathname==='/api/catalog'&&req.method==='GET'){const cat=publicCatalog();cat.models=await Promise.all(cat.models.map(async m=>({...m,fit:await fitOf(m.sizeGB*1e9)})));return json(res,200,cat);}
       if(url.pathname==='/api/hf/search'&&req.method==='GET')return json(res,200,{models:await hf.searchModels({query:url.searchParams.get('q')||'',ggufOnly:url.searchParams.get('gguf')!=='0'})});
       if(url.pathname==='/api/hf/model'&&req.method==='GET'){const info=await hf.modelFiles(url.searchParams.get('id')||'');info.quants=await Promise.all(info.quants.map(async q=>({...q,fit:await fitOf(q.size)})));return json(res,200,info);}
