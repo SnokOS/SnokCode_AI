@@ -26,6 +26,15 @@ test('lights are green, red and blue and the progress bar uses water colours', (
   assert.match(css, /\.dl-fill\{[^}]*linear-gradient\(90deg,#22d3ee,#38bdf8/); assert.match(css, /@keyframes dl-wave/);
   assert.match(js, /LIGHT_EMOJI=\{ok:'🟢',no:'🔴',run:'🔵'/);
 });
+test('composer exposes deep thinking and effort controls, and Turbo replaces Unrestricted',()=>{
+  for(const id of ['thinking-toggle','effort-picker','effort-menu'])assert.ok(html.includes(`id="${id}"`),id);
+  for(const level of ['low','medium','high','xhigh','max'])assert.ok(html.includes(`data-effort="${level}"`),level);
+  assert.match(html,/data-permission="bypassPermissions"[\s\S]*?<strong>Turbo<\/strong>/);
+  assert.doesNotMatch(html,/Unrestricted/);
+  assert.match(js,/thinkingEnabled/);assert.match(js,/thinking:state\.thinkingEnabled/);assert.match(js,/effort:state\.effort/);
+  assert.match(css,/@keyframes turn-orb/);assert.match(css,/prefers-reduced-motion/);
+  assert.match(css,/\.thinking-step\.streaming/);
+});
 test('the root of the project holds only the launchers and the markdown files; everything else is in SnokCode', () => {
   const root = new URL('../../', import.meta.url);
   const entries = readdirSyncSafe(root).filter(n => !n.startsWith('.'));

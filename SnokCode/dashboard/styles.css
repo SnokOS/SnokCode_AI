@@ -256,3 +256,62 @@ select option,select optgroup{background:var(--surface);color:var(--text)}
 .composer-model-empty{padding:12px 10px;color:var(--muted);font-size:12px}
 @media(max-width:900px){.composer-model-button{max-width:min(190px,23vw)}}
 @media(max-width:767px){.composer-model-button{max-width:min(150px,36vw);font-size:10px}.composer-model-menu{position:fixed;left:16px;right:16px;bottom:96px;width:auto;max-width:none;max-height:55dvh}}
+
+/* Deep thinking & thinking effort controls in the composer */
+.composer.thinking-on{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));box-shadow:0 10px 34px #0002,0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+.thinking-toggle,.effort-picker{display:flex;align-items:center;gap:6px;padding:8px 9px;border-radius:7px;font-size:12px;color:var(--muted);white-space:nowrap}
+.thinking-toggle:hover,.effort-picker:hover,.effort-picker[aria-expanded=true]{background:var(--raised);color:var(--text)}
+.thinking-toggle svg,.effort-picker svg{width:14px;height:14px}
+.thinking-toggle.active{color:var(--accent);background:var(--accent-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent)}
+.thinking-toggle.active svg{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--accent) 65%,transparent))}
+.effort-control{position:relative}
+.effort-picker.inactive{opacity:.55}
+.effort-picker.inactive:hover,.effort-picker.inactive[aria-expanded=true]{opacity:.85}
+.effort-picker>span:last-child{display:flex;color:var(--dim);transition:transform 150ms}
+.effort-picker>span:last-child svg{width:12px;height:12px}
+.effort-picker[aria-expanded=true]>span:last-child{transform:rotate(180deg)}
+.effort-menu{position:absolute;bottom:calc(100% + 12px);left:0;width:290px;max-width:calc(100vw - 48px);max-height:60dvh;overflow:auto;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);z-index:26;color:var(--text)}
+.effort-menu-heading{padding:11px 10px 13px;border-bottom:1px solid var(--line);margin-bottom:5px}
+.effort-menu-heading strong{display:block;font-size:12px;font-weight:600}
+.effort-menu-heading small{display:block;font-size:10px;color:var(--dim);margin-top:3px}
+.effort-menu>button{display:flex;align-items:flex-start;gap:10px;width:100%;padding:11px 10px;text-align:left;border-radius:8px}
+.effort-menu>button:hover{background:var(--hover)}
+.effort-menu>button[aria-selected=true]{background:var(--accent-bg)}
+.effort-menu>button>span:first-child{flex:1;min-width:0}
+.effort-menu strong{display:block;font-size:12px;font-weight:550}
+.effort-menu button small{display:block;font-size:10px;line-height:1.7;color:var(--muted);margin-top:3px}
+.effort-check{visibility:hidden;color:var(--accent);padding-top:2px}
+.effort-check svg{width:16px;height:16px}
+.effort-menu [aria-selected=true] .effort-check{visibility:visible}
+/* Deep thinking timeline step */
+.thinking-step.streaming{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:color-mix(in srgb,var(--accent-bg) 45%,transparent)}
+.thinking-step.streaming summary>svg{color:var(--accent);animation:thinking-pulse 1.5s ease-in-out infinite}
+.thinking-step .thinking-title{font-weight:600;color:var(--text)}
+.thinking-step .thinking-effort{font:500 9px/1.2 var(--mono);color:var(--accent);background:var(--accent-bg);border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:999px;padding:1px 7px;letter-spacing:.3px}
+.thinking-step .thinking-status{font-size:10px;color:var(--dim)}
+.thinking-step.streaming .thinking-status{color:var(--accent)}
+.thinking-step.streaming>div{border-left-color:var(--accent);color:var(--text)}
+@keyframes thinking-pulse{50%{opacity:.45;transform:scale(.92)}}
+/* Calm visual bridge between the user's message and the agent's answer */
+.message.user+.message.assistant{position:relative;margin-top:46px}
+.message.user+.message.assistant::before{content:"";position:absolute;left:0;right:0;top:-28px;height:1px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 55%,var(--line)) 22%,color-mix(in srgb,var(--accent) 55%,var(--line)) 78%,transparent);pointer-events:none}
+.message.user+.message.assistant::after{content:"";position:absolute;left:50%;top:-32px;width:9px;height:9px;margin-left:-4.5px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,var(--accent) 70%);box-shadow:0 0 0 4px var(--accent-bg),0 0 22px color-mix(in srgb,var(--accent) 75%,transparent);animation:turn-orb 3.4s ease-in-out infinite;pointer-events:none}
+.message.user+.message.assistant.model-waiting::before{background:linear-gradient(90deg,transparent,var(--accent),color-mix(in srgb,var(--accent) 30%,var(--line)),var(--accent),transparent);background-size:200% 100%;animation:turn-flow 2.2s linear infinite}
+.message.user+.message.assistant.model-waiting::after{animation-duration:1.4s}
+@keyframes turn-orb{0%,100%{transform:translateY(0) scale(1);opacity:.85}50%{transform:translateY(2px) scale(1.18);opacity:1}}
+@keyframes turn-flow{to{background-position:-200% 0}}
+@keyframes message-in{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+.message.user,.message.assistant{animation:message-in .28s ease both}
+.transcript.replaying .message{animation:none}
+@media(max-width:767px){
+  .thinking-toggle,.effort-picker{padding:8px;gap:0}
+  .thinking-toggle>span:last-child,.effort-picker>span:nth-child(2),.effort-picker>span:last-child{display:none}
+  .effort-menu{position:fixed;left:16px;right:16px;bottom:96px;width:auto;max-width:none;max-height:55dvh}
+  .message.user+.message.assistant{margin-top:38px}
+  .message.user+.message.assistant::before{top:-23px}
+  .message.user+.message.assistant::after{top:-27px}
+}
+@media(prefers-reduced-motion:reduce){
+  .message.user+.message.assistant::before,.message.user+.message.assistant::after,.thinking-step.streaming summary>svg{animation:none}
+  .message.user,.message.assistant{animation:none}
+}

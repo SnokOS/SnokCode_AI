@@ -1,7 +1,32 @@
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readBody, json, sseData } from './http.mjs';
-import { translateRequest, translateResponse } from './adapter.mjs';
+import { translateRequest, translateResponse, normalizeEffort } from './adapter.mjs';
+
+function responsesEffort(effort) {
+  return effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
+}
+function reasoningItemText(item = {}) {
+  const parts = [];
+  const push = list => {
+    if (!Array.isArray(list)) return;
+    for (const part of list) {
+      if (typeof part === 'string') parts.push(part);
+      else if (typeof part?.text === 'string') parts.push(part.text);
+      else if (typeof part?.summary === 'string') parts.push(part.summary);
+    }
+  };
+  push(item.summary);
+  push(item.content);
+  return parts.join('');
+}
+function upstreamSignal(controller) {
+  const raw = process.env.PORTABLE_AI_UPSTREAM_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return controller.signal;
+  const ms = Number(raw);
+  if (!Number.isFinite(ms) || ms <= 0) return controller.signal;
+  return AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]);
+}
 
 function responseContent(content, role) {
   if (typeof content === 'string') return content;
@@ -31,6 +56,9 @@ export function toResponsesRequest(body, model) {
   if (chat.tools) request.tools = chat.tools.map(tool => ({ type: 'function', name: tool.function.name, description: tool.function.description, parameters: tool.function.parameters }));
   if (chat.tool_choice !== undefined) request.tool_choice = typeof chat.tool_choice === 'object' ? { type: 'function', name: chat.tool_choice.function.name } : chat.tool_choice;
   if (chat.parallel_tool_calls !== undefined) request.parallel_tool_calls = chat.parallel_tool_calls;
+  const thinkingType = typeof body.thinking === 'string' ? body.thinking : body.thinking?.type;
+  const effort = normalizeEffort(body.output_config?.effort ?? body.effort ?? body.thinking?.effort);
+  if (thinkingType === 'enabled' || thinkingType === 'adaptive') request.reasoning = { effort: responsesEffort(effort || 'medium'), summary: 'auto' };
   return request;
 }
 
@@ -38,8 +66,11 @@ export function fromResponsesResponse(body, model) {
   if (body.error) throw new Error(body.error.message || 'Responses API returned an error');
   if (!['completed','incomplete'].includes(body.status)) throw new Error(body.status === 'failed' ? body.error?.message || 'Responses API request failed' : `Responses API returned status ${body.status || 'unknown'}`);
   const message = { content: '', tool_calls: [] };
+  let reasoning = '';
   for (const item of body.output || []) {
-    if (item.type === 'message') {
+    if (item.type === 'reasoning') {
+      reasoning += reasoningItemText(item);
+    } else if (item.type === 'message') {
       for (const part of item.content || []) {
         if (part.type === 'output_text') message.content += part.text || '';
         else if (part.type === 'refusal') message.refusal = part.refusal || 'Request refused';
@@ -48,6 +79,7 @@ export function fromResponsesResponse(body, model) {
       message.tool_calls.push({ id: item.call_id || item.id, type: 'function', function: { name: item.name, arguments: item.arguments || '{}' } });
     }
   }
+  if (reasoning) message.reasoning_content = reasoning;
   const finish = message.tool_calls.length ? 'tool_calls' : body.status === 'incomplete' ? 'length' : 'stop';
   return translateResponse({ id: body.id, choices: [{ message, finish_reason: finish }], usage: { prompt_tokens: body.usage?.input_tokens || 0, completion_tokens: body.usage?.output_tokens || 0 } }, model);
 }
@@ -56,6 +88,8 @@ export async function translateResponsesStream(body, model, send) {
   let started=false,nextIndex=0,hasTool=false;const blocks=new Map();
   const startMessage=id=>{if(started)return;started=true;send('message_start',{type:'message_start',message:{id:id||`msg_${randomUUID()}`,type:'message',role:'assistant',model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:0,output_tokens:0}}});};
   const startText=(key,id)=>{let block=blocks.get(key);if(block)return block;startMessage();block={type:'text',index:nextIndex++,id,text:'',open:true};blocks.set(key,block);send('content_block_start',{type:'content_block_start',index:block.index,content_block:{type:'text',text:''}});return block;};
+  const startThinking=(key,id)=>{let block=blocks.get(key);if(block)return block;startMessage();block={type:'thinking',index:nextIndex++,id,text:'',open:true};blocks.set(key,block);send('content_block_start',{type:'content_block_start',index:block.index,content_block:{type:'thinking',thinking:''}});return block;};
+  const thinkingKey=event=>`reasoning:${event.item_id||event.output_index||0}`;
   const startTool=(key,item={})=>{let block=blocks.get(key);if(block)return block;startMessage();hasTool=true;block={type:'tool',index:nextIndex++,id:item.call_id||item.id||key,name:item.name||'',args:'',open:true};blocks.set(key,block);send('content_block_start',{type:'content_block_start',index:block.index,content_block:{type:'tool_use',id:block.id,name:block.name,input:{}}});return block;};
   const stop=block=>{if(block?.open){block.open=false;send('content_block_stop',{type:'content_block_stop',index:block.index});}};
   for await(const data of sseData(body)){
@@ -64,6 +98,19 @@ export async function translateResponsesStream(body, model, send) {
     if(type==='error')throw new Error(event.message||event.error?.message||'Responses API streaming error');
     if(type==='response.created'){startMessage(event.response?.id);continue;}
     if(type==='response.output_item.added'&&event.item?.type==='function_call'){startTool(event.item.id||String(event.output_index),event.item);continue;}
+    if(type==='response.reasoning_summary_text.delta'||type==='response.reasoning_text.delta'){
+      const block=startThinking(thinkingKey(event),event.item_id);block.text+=event.delta||'';
+      if(event.delta)send('content_block_delta',{type:'content_block_delta',index:block.index,delta:{type:'thinking_delta',thinking:event.delta}});
+      continue;
+    }
+    if(type==='response.reasoning_summary_text.done'||type==='response.reasoning_text.done'){
+      const block=startThinking(thinkingKey(event),event.item_id),text=event.text||event.summary||'';
+      if(!block.text&&text){block.text=text;send('content_block_delta',{type:'content_block_delta',index:block.index,delta:{type:'thinking_delta',thinking:text}});}stop(block);continue;
+    }
+    if(type==='response.output_item.done'&&event.item?.type==='reasoning'){
+      const block=startThinking(thinkingKey({item_id:event.item.id,output_index:event.output_index}),event.item.id),text=reasoningItemText(event.item);
+      if(!block.text&&text){block.text=text;send('content_block_delta',{type:'content_block_delta',index:block.index,delta:{type:'thinking_delta',thinking:text}});}stop(block);continue;
+    }
     if(type==='response.output_text.delta'){
       const block=startText(`${event.item_id||event.output_index}:${event.content_index||0}`,event.item_id);block.text+=event.delta||'';
       if(event.delta)send('content_block_delta',{type:'content_block_delta',index:block.index,delta:{type:'text_delta',text:event.delta}});
@@ -126,13 +173,14 @@ export async function startResponsesAdapter(profile, { fetchImpl = fetch, onErro
       const upstream = await fetchImpl(`${profile.baseUrl.replace(/\/+$/,'')}/responses`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': 'opencode/1.18.20', 'x-session-id': sessionId, ...(profile.key ? { Authorization: `Bearer ${profile.key}` } : {}) },
-        body: JSON.stringify(request), redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)])
+        body: JSON.stringify(request), redirect: 'error', signal: upstreamSignal(controller)
       });
       if (!upstream.ok) { const message=await upstreamError(upstream,profile.key);onError(message);return json(res, upstream.status, { type: 'error', error: { type: [401,403].includes(upstream.status) ? 'authentication_error' : upstream.status === 429 ? 'rate_limit_error' : 'api_error', message } }); }
       if(body.stream){streaming=true;res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders?.();const send=(event,value)=>res.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);await translateResponsesStream(upstream.body,profile.model,send);res.end();}
       else json(res, 200, fromResponsesResponse(await upstream.json(), profile.model));
     } catch (error) {
       let message = error.message;
+      if (error?.name === 'TimeoutError' || /aborted due to timeout/i.test(message)) message = 'The provider did not respond in time. The request was stopped; try again, lower the thinking effort, or choose another model.';
       if (profile.key) message = message.split(profile.key).join('[REDACTED]');
       if(!controller.signal.aborted)onError(message);
       const value = { type: 'error', error: { type: 'invalid_request_error', message } };

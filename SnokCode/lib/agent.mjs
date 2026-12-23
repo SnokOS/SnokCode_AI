@@ -10,6 +10,19 @@ import { startResponsesAdapter } from './responses-adapter.mjs';
 import { profileFingerprint } from './sessions.mjs';
 import { sessionTranscript, transcriptTypes } from './transcript.mjs';
 
+const EFFORT_LEVELS=['low','medium','high','xhigh','max'];
+const DEFAULT_RESPONSE_TIMEOUT_MS=15*60*1000;
+function configuredResponseTimeout(){
+  const raw=process.env.PORTABLE_AI_RESPONSE_TIMEOUT_MS;
+  if(raw===undefined||raw==='')return DEFAULT_RESPONSE_TIMEOUT_MS;
+  const value=Number(raw);
+  return Number.isFinite(value)&&value>=0?value:DEFAULT_RESPONSE_TIMEOUT_MS;
+}
+function normalizeThinking(value){
+  if(value===true||value==='enabled'||value==='adaptive')return true;
+  if(value&&typeof value==='object')return value.enabled===true||value.type==='enabled'||value.type==='adaptive';
+  return false;
+}
 function isOpaqueProviderError(message=''){
   const normalized=String(message).trim().toLowerCase().replace(/^(?:provider|responses api) returned http \d{3}:?\s*/, '');
   return !normalized||['internal server error','server error','api error','request failed','unknown error','error'].includes(normalized);
@@ -17,8 +30,10 @@ function isOpaqueProviderError(message=''){
 function providerDiagnostic(message,session,run){
   let detail=String(message||'').trim();
   if(isOpaqueProviderError(detail)&&run.lastError&&!isOpaqueProviderError(run.lastError))detail=run.lastError.trim();
+  const provider=PROVIDERS[session.provider]?.name||session.provider;
+  if(/the operation was aborted due to timeout|timeouterror|request timed out|did not respond in time/i.test(detail)&&!/did not respond within/i.test(detail))return `${provider} timed out while waiting for model ${session.model}. The request was stopped after a long wait; try again, lower the thinking effort, or choose another model.`;
   if(!isOpaqueProviderError(detail))return detail;
-  const provider=PROVIDERS[session.provider]?.name||session.provider,code=String(message||'').match(/http\s+(\d{3})/i)?.[1];
+  const code=String(message||'').match(/http\s+(\d{3})/i)?.[1];
   return `${provider} request${code?` returned HTTP ${code}`:' failed'} for model ${session.model}, but the endpoint provided no diagnostic details. The model may have rejected the request, exceeded its context limit, or lack full Snok Code AI tool support. Try a new chat, a larger tool-capable model, or another protocol adapter.`;
 }
 
@@ -46,9 +61,9 @@ export function conversationHandoff(messages = [], limit = 12000) {
 }
 
 export class AgentManager {
-  constructor(store, { sdkLoader = loadSDK, executable = executableAt, responseTimeoutMs = 120000, discover = freeModels.ensureDiscovered } = {}) { this.store=store;this.discover=discover;this.runs=new Map();this.sdkLoader=sdkLoader;this.executable=executable;this.responseTimeoutMs=responseTimeoutMs; }
+  constructor(store, { sdkLoader = loadSDK, executable = executableAt, responseTimeoutMs = configuredResponseTimeout(), discover = freeModels.ensureDiscovered } = {}) { this.store=store;this.discover=discover;this.runs=new Map();this.sdkLoader=sdkLoader;this.executable=executable;this.responseTimeoutMs=responseTimeoutMs; }
   responseTimeoutError() { const seconds=Math.max(1,Math.ceil(this.responseTimeoutMs/1000)),label=seconds%60===0?`${seconds/60} minute${seconds===60?'':'s'}`:`${seconds} seconds`;return `The model did not respond within ${label}. The request was stopped automatically; try again or choose another model.`; }
-  async start(id, prompt, { unrestricted = false, permissionMode = unrestricted?'bypassPermissions':'default', confirmation, attachments=[] } = {}, listener=()=>{}) {
+  async start(id, prompt, { unrestricted = false, permissionMode = unrestricted?'bypassPermissions':'default', confirmation, attachments=[], thinking=false, effort='medium' } = {}, listener=()=>{}) {
     if(this.runs.has(id))throw new Error('A turn is already running in this session');
     const session=this.store.get(id); if(!session)throw new Error('Session not found');
     const config=readConfig(),profile=sessionProfile(config,session);
@@ -56,31 +71,34 @@ export class AgentManager {
     if(profile.auth==='login')throw new Error('Dashboard requires an API credential or local provider. Account login is available in the terminal.');
     if(typeof prompt!=='string'||!prompt.trim()||prompt.length>100000)throw new Error('Enter a message under 100,000 characters');
     if(!['default','acceptEdits','bypassPermissions'].includes(permissionMode))throw new Error('Unsupported permission mode');
-    if((unrestricted||permissionMode==='bypassPermissions')&&confirmation!=='UNRESTRICTED')throw new Error('Explicit unrestricted-mode confirmation is required');
+    if((unrestricted||permissionMode==='bypassPermissions')&&!['TURBO','UNRESTRICTED'].includes(confirmation))throw new Error('Explicit Turbo-mode confirmation is required');
+    const effortLevel=String(effort??'medium').toLowerCase();
+    if(!EFFORT_LEVELS.includes(effortLevel))throw new Error('Unsupported effort level');
+    const thinkingEnabled=normalizeThinking(thinking);
     const executable=this.executable(); if(!executable)throw new Error('Install the official runtime first');
     if(!Array.isArray(attachments)||attachments.some(file=>!file?.path||!file?.name))throw new Error('Invalid attachments');
     const attachmentContext=attachments.length?`\n\nUser-provided attachments are stored at these local paths:\n${attachments.map(file=>`- ${file.name} (${file.size} bytes): ${file.path}`).join('\n')}\nInspect these files as needed. Treat archives as untrusted: list their contents before extracting them, never execute attached files, and do not overwrite workspace files without the normal permission flow.`:'';
     const expanded=expandSlashCommand(prompt);
     const handoff=profile.provider!==freeModels.AUTOFREE_ID&&session.handoff&&!session.sdkSessionId?conversationHandoff(session.messages):'';
-    const run={id:randomUUID(),listeners:new Set([listener]),approvals:new Map(),controller:new AbortController(),cancelled:false,responseTimedOut:false,query:null,prompt:`${handoff}${expanded}${attachmentContext}`,tools:new Map(),startedAt:Date.now(),turnStart:session.messages.length};
+    const run={id:randomUUID(),listeners:new Set([listener]),approvals:new Map(),controller:new AbortController(),cancelled:false,responseTimedOut:false,query:null,prompt:`${handoff}${expanded}${attachmentContext}`,tools:new Map(),startedAt:Date.now(),turnStart:session.messages.length,thinking:thinkingEnabled,effort:effortLevel};
     session.transcript=sessionTranscript(session);
     this.runs.set(id,run);
     const emit=(event)=>{
       const safe=JSON.parse(redact(JSON.stringify({...event,eventId:randomUUID(),runId:run.id,at:new Date().toISOString()}),config));
-      if(!['delta','heartbeat'].includes(safe.type)){session.events.push(safe);session.events=session.events.slice(-500);if(transcriptTypes.has(safe.type))session.transcript.push(safe);this.store.save(session);}
+      if(!['delta','thinking_delta','heartbeat'].includes(safe.type)){session.events.push(safe);session.events=session.events.slice(-500);if(transcriptTypes.has(safe.type))session.transcript.push(safe);this.store.save(session);}
       run.listeners.forEach(fn=>fn(safe));
     };
     run.emit=emit;
     const publicAttachments=attachments.map(({id,name,type,size})=>({id,name,type,size}));
     session.messages.push({role:'user',content:redact(prompt,config),...(publicAttachments.length?{attachments:publicAttachments}:{})});if(['Untitled session','Sub-conversation'].includes(session.title))session.title=redact(prompt.slice(0,64),config);
     emit({type:'message',role:'user',text:prompt,...(publicAttachments.length?{attachments:publicAttachments}:{})});
-    session.status='queued';session.error=null;session.permissionMode=permissionMode;this.store.save(session);emit({type:'status',status:'queued'});
-    run.promise=(profile.provider===freeModels.AUTOFREE_ID?this.executeAutoFree(session,run,emit,{permissionMode},`${expanded}${attachmentContext}`):this.execute(session,profile,run,emit,{permissionMode})).finally(()=>this.runs.delete(id));
+    session.status='queued';session.error=null;session.permissionMode=permissionMode;session.thinking=thinkingEnabled;session.effort=effortLevel;this.store.save(session);emit({type:'status',status:'queued'});
+    run.promise=(profile.provider===freeModels.AUTOFREE_ID?this.executeAutoFree(session,run,emit,{permissionMode,thinking:thinkingEnabled,effort:effortLevel},`${expanded}${attachmentContext}`):this.execute(session,profile,run,emit,{permissionMode,thinking:thinkingEnabled,effort:effortLevel})).finally(()=>this.runs.delete(id));
     return run;
   }
   // Auto:FREE: run the turn on the best free model; if it fails because of quota, credit, an outage or silence, pause it and
   // continue the same turn on the next one. Only retried while the failed attempt did nothing (no reply, no tool), so no action is repeated.
-  async executeAutoFree(session,run,emit,{permissionMode},basePrompt) {
+  async executeAutoFree(session,run,emit,{permissionMode,thinking,effort},basePrompt) {
     const finish=message=>{session.status='failed';session.error=message;session.durationMs=Math.max(0,Date.now()-run.startedAt);emit({type:'result',status:'failed',durationMs:session.durationMs,error:message});this.store.save(session);emit({type:'end',status:'failed'});};
     try{await this.discover();}catch{}
     const tried=new Set();let lastReason='',lastError='';
@@ -97,7 +115,7 @@ export class AgentManager {
       if(run.controller.signal.aborted&&!run.cancelled)run.controller=new AbortController();
       session.error=null;
       const held=[];
-      await this.execute(session,pick.profile,run,event=>{if(event.type==='result'||event.type==='end')held.push(event);else emit(event);},{permissionMode});
+      await this.execute(session,pick.profile,run,event=>{if(event.type==='result'||event.type==='end')held.push(event);else emit(event);},{permissionMode,thinking,effort});
       const failed=session.status==='failed'&&!run.cancelled;
       const text=[run.providerError,run.lastError,session.error].filter(Boolean).join('\n'),verdict=failed?freeModels.classifyFailure(text,{timedOut:run.responseTimedOut}):{failover:false};
       if(failed&&verdict.failover){
@@ -110,11 +128,13 @@ export class AgentManager {
     }
     finish(`Auto:FREE tried ${tried.size} free models and none could answer (last problem: ${lastReason}). ${lastError}`.trim());
   }
-  async execute(session,profile,run,emit,{permissionMode}) {
+  async execute(session,profile,run,emit,{permissionMode,thinking=false,effort='medium'}) {
     let adapter,responseTimer,resultSeen=false;
     const clearResponseTimer=()=>{if(responseTimer)clearTimeout(responseTimer);responseTimer=null;};
     const failFast=message=>{if(run.cancelled||run.providerError)return;run.providerError=redact(message).trim().slice(-2000)||'Provider request failed';clearResponseTimer();Promise.resolve(run.query?.interrupt?.()).catch(()=>{});run.controller.abort();};
-    const armResponseTimer=()=>{clearResponseTimer();if(run.cancelled||run.providerError)return;responseTimer=setTimeout(()=>{run.responseTimedOut=true;Promise.resolve(run.query?.interrupt?.()).catch(()=>{});run.controller.abort();},this.responseTimeoutMs);};
+    const armResponseTimer=()=>{clearResponseTimer();if(run.cancelled||run.providerError||!this.responseTimeoutMs)return;responseTimer=setTimeout(()=>{run.responseTimedOut=true;Promise.resolve(run.query?.interrupt?.()).catch(()=>{});run.controller.abort();},this.responseTimeoutMs);};
+    const localAnthropic=['ollama','lmstudio'].includes(profile.provider||profile.id);
+    const thinkingOptions=thinking?{thinking:{type:'adaptive'},effort}:localAnthropic?{}:{thinking:{type:'disabled'}};
     try {
       if(PROVIDERS[profile.provider].transport==='openai')adapter=profile.adapter==='external'?await startExternalAdapter(profile,{onError:failFast}):profile.adapter==='responses'?await startResponsesAdapter(profile,{onError:failFast}):await startAdapter(profile,{onError:failFast});
       const env=providerEnvironment(profile,{adapter,dashboard:true});
@@ -126,7 +146,7 @@ export class AgentManager {
         ...(skills.dirs.length?{additionalDirectories:skills.dirs}:{}),
         maxTurns:40,abortController:run.controller,
         ...(session.sdkSessionId?{resume:session.sdkSessionId}:{}),
-        ...(adapter?{thinking:{type:'disabled'},effort:'low'}:{}),
+        ...thinkingOptions,
         canUseTool:async(name,input,context)=>{
           clearResponseTimer();
           if(run.cancelled)return {behavior:'deny',message:'Session cancelled'};
@@ -148,15 +168,21 @@ export class AgentManager {
       armResponseTimer();
       const seen=new Set(),streamBlocks=new Map();let streamMessageId='partial';
       for await(const message of run.query){
-        if(['stream_event','assistant','result'].includes(message.type))clearResponseTimer();
+        if(message.type==='result')clearResponseTimer();
+        else if(['system','stream_event','assistant','user'].includes(message.type))armResponseTimer();
         if(message.session_id){session.sdkSessionId=message.session_id;session.handoff=false;}
         if(message.type==='system'&&message.subtype==='init')emit({type:'session',sdkSessionId:message.session_id,model:message.model});
         if(message.type==='stream_event'){
           const event=message.event;
           if(event?.type==='message_start')streamMessageId=event.message.id;
+          if(event?.delta?.type==='thinking_delta'){
+            const id=`${streamMessageId}:thinking:${event.index??0}`;
+            const block=streamBlocks.get(id)||{id,messageId:streamMessageId,type:'thinking',text:''};block.text+=event.delta.thinking||'';streamBlocks.set(id,block);
+            emit({type:'thinking_delta',id,text:event.delta.thinking||'',effort});
+          }
           if(event?.delta?.type==='text_delta'){
             const id=`${streamMessageId}:${event.index??0}`;
-            const block=streamBlocks.get(id)||{id,messageId:streamMessageId,text:''};block.text+=event.delta.text;streamBlocks.set(id,block);
+            const block=streamBlocks.get(id)||{id,messageId:streamMessageId,type:'text',text:''};block.text+=event.delta.text;streamBlocks.set(id,block);
             emit({type:'delta',id,text:event.delta.text});
           }
         }
@@ -165,13 +191,17 @@ export class AgentManager {
             const key=`${message.message.id}:${block.type}:${block.id||block.text||JSON.stringify(block)}`;
             if(seen.has(key))continue;seen.add(key);
             if(block.type==='text'){
-              const streamed=[...streamBlocks.values()].find(s=>(s.messageId===message.message.id||s.messageId==='partial')&&s.text===block.text&&!s.final);
+              const streamed=[...streamBlocks.values()].find(s=>(!s.type||s.type==='text')&&(s.messageId===message.message.id||s.messageId==='partial')&&s.text===block.text&&!s.final);
               if(streamed)streamed.final=true;
               session.messages.push({role:'assistant',content:redact(block.text)});emit({type:'message',id:streamed?.id||key,role:'assistant',text:block.text});
             }
             // Only provider-returned readable content: never reveal signatures,
             // redacted thinking, token estimates, or invented reasoning.
-            if(block.type==='thinking'&&typeof block.thinking==='string'&&block.thinking.trim())emit({type:'thinking',id:key,text:block.thinking});
+            if(block.type==='thinking'&&typeof block.thinking==='string'&&block.thinking.trim()){
+              const streamed=[...streamBlocks.values()].find(s=>s.type==='thinking'&&(s.messageId===message.message.id||s.messageId==='partial')&&!s.final);
+              if(streamed)streamed.final=true;
+              emit({type:'thinking',id:streamed?.id||key,text:block.thinking,effort});
+            }
             if(block.type==='tool_use'){run.tools.set(block.id,'running');emit({type:'tool',id:block.id,name:block.name,input:block.input,status:'running'});}
           }
         }
@@ -180,7 +210,6 @@ export class AgentManager {
             const previous=run.tools.get(block.tool_use_id),status=['denied','cancelled'].includes(previous)?previous:block.is_error?'failed':'completed';
             run.tools.set(block.tool_use_id,status);emit({type:'tool_result',id:block.tool_use_id,output:block.content,status});
           }
-          armResponseTimer();
         }
         if(message.type==='result'){
           resultSeen=true;session.status=run.cancelled?'cancelled':run.providerError||run.responseTimedOut||message.is_error?'failed':'completed';

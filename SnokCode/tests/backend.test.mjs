@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
 const temp=mkdtempSync(join(tmpdir(),'portable-ai-tests-'));process.env.PORTABLE_AI_DATA_DIR=join(temp,'data');
-const { saveProfile,activateProfile,readConfig,publicConfig,redact,parseLegacy,migrateLegacy,validateBaseURL }=await import('../lib/config.mjs');
+const { saveProfile,activateProfile,readConfig,publicConfig,redact,parseLegacy,migrateLegacy,validateBaseURL,savePreferences,publicPreferences }=await import('../lib/config.mjs');
 const { PROVIDERS,providerEnvironment,testConnection }=await import('../lib/providers.mjs');
 const { SessionStore }=await import('../lib/sessions.mjs');
 const { AgentManager }=await import('../lib/agent.mjs');
@@ -30,6 +30,18 @@ test('every provider preset is well formed and safe configuration round trips',(
   assert.throws(()=>validateBaseURL('http://remote.example/v1'),/HTTPS/);assert.throws(()=>validateBaseURL('https://key:secret@example.com'),/without credentials/);
   saveProfile({provider:'openrouter',model:'free-test',auth:'api',baseUrl:'https://openrouter.ai/api/v1',key:'fixture-key'});assert.equal(readConfig().profiles.openrouter.baseUrl,'https://openrouter.ai/api');
   assert.equal(activateProfile('openrouter').active,'openrouter');assert.throws(()=>activateProfile('gemini'),/Configure/);saveProfile(profile);
+});
+test('permission, thinking and effort preferences persist across restarts',()=>{
+  const saved=savePreferences({permissionMode:'bypassPermissions',thinking:true,effort:'high'});
+  assert.deepEqual(saved.preferences,{permissionMode:'bypassPermissions',thinking:true,effort:'high'});
+  assert.deepEqual(publicPreferences(),{permissionMode:'bypassPermissions',thinking:true,effort:'high'});
+  assert.equal(readConfig().preferences.effort,'high');
+  assert.equal(publicConfig().preferences.permissionMode,'bypassPermissions');
+  assert.throws(()=>savePreferences({permissionMode:'auto'}),/permission/);
+  assert.throws(()=>savePreferences({thinking:'yes'}),/Thinking/);
+  assert.throws(()=>savePreferences({effort:'extreme'}),/effort/);
+  savePreferences({permissionMode:'default',thinking:false,effort:'medium'});
+  assert.deepEqual(publicPreferences(),{permissionMode:'default',thinking:false,effort:'medium'});
 });
 test('legacy config parsing handles CRLF and keeps equal signs',()=>{
   const env=parseLegacy('# c\r\nAI_PROVIDER=openai\r\nOPENAI_BASE_URL=https://openrouter.ai/api/v1\r\nOPENAI_API_KEY=abc=def\r\nOPENAI_MODEL=model-a\r\n');
@@ -89,6 +101,11 @@ test('dashboard blocks unauthenticated, cross-origin and rebinding requests',asy
   assert.equal((await fetch(`${app.origin}/api/config`,{headers:{'X-Portable-Token':app.token,Origin:'http://evil.example'}})).status,403);
   const rebinding=await new Promise((resolve,reject)=>{const req=request(`${app.origin}/api/config`,{headers:{'X-Portable-Token':app.token,Host:'evil.example'}},res=>{res.resume();resolve(res.statusCode);});req.on('error',reject);req.end();});assert.equal(rebinding,403);
   const response=await fetch(`${app.origin}/api/config`,{headers:{'X-Portable-Token':app.token}});assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/test-secret-not-real/);
+  const prefsPost=await fetch(`${app.origin}/api/preferences`,{method:'POST',headers:{'X-Portable-Token':app.token,'Content-Type':'application/json'},body:JSON.stringify({permissionMode:'bypassPermissions',thinking:true,effort:'high'})});
+  assert.equal(prefsPost.status,200);assert.deepEqual((await prefsPost.json()).preferences,{permissionMode:'bypassPermissions',thinking:true,effort:'high'});
+  const boot=await (await fetch(`${app.origin}/api/bootstrap`,{headers:{'X-Portable-Token':app.token}})).json();
+  assert.equal(boot.config.preferences.permissionMode,'bypassPermissions');assert.equal(boot.config.preferences.thinking,true);assert.equal(boot.config.preferences.effort,'high');
+  savePreferences({permissionMode:'default',thinking:false,effort:'medium'});
   const keyResponse=await fetch(`${app.origin}/api/config/key?provider=custom`,{headers:{'X-Portable-Token':app.token}});assert.equal(keyResponse.status,200);assert.deepEqual(await keyResponse.json(),{key:'test-secret-not-real'});
   const switched=await fetch(`${app.origin}/api/config/active`,{method:'POST',headers:{'X-Portable-Token':app.token,'Content-Type':'application/json'},body:JSON.stringify({provider:'openrouter'})});assert.equal(switched.status,200);assert.equal((await switched.json()).active,'openrouter');activateProfile('custom');
   const page=await fetch(app.origin);assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
@@ -137,11 +154,35 @@ test('composer permissions map to the SDK and unrestricted access requires confi
   const store=new SessionStore(join(temp,'permission-sessions')),s=store.create({workspace:temp,profile:p,trusted:true});const observed=[];
   const manager=new AgentManager(store,{executable:()=>'/fixture/claude',sdkLoader:async()=>({query:({options})=>(async function*(){observed.push(options);yield {type:'result',is_error:false};})()})});
   for(const permissionMode of ['default','acceptEdits','bypassPermissions']){
-    await(await manager.start(s.id,'test permissions',{permissionMode,...(permissionMode==='bypassPermissions'?{confirmation:'UNRESTRICTED'}:{})})).promise;
+    await(await manager.start(s.id,'test permissions',{permissionMode,...(permissionMode==='bypassPermissions'?{confirmation:'TURBO'}:{})})).promise;
     assert.equal(observed.at(-1).permissionMode,permissionMode);assert.equal(observed.at(-1).allowDangerouslySkipPermissions,permissionMode==='bypassPermissions');assert.equal(store.get(s.id).permissionMode,permissionMode);
   }
+  await(await manager.start(s.id,'legacy confirmation',{permissionMode:'bypassPermissions',confirmation:'UNRESTRICTED'})).promise;
   await assert.rejects(manager.start(s.id,'bad',{permissionMode:'bypassPermissions'}),/confirmation/);
   await assert.rejects(manager.start(s.id,'bad',{permissionMode:'auto'}),/Unsupported permission/);
+});
+test('deep thinking and effort levels reach the SDK for every provider type',async()=>{
+  const store=new SessionStore(join(temp,'thinking-sessions'));const observed=[];
+  const sdkLoader=async()=>({query:({options})=>{observed.push(options);const q=(async function*(){yield {type:'result',is_error:false};})();q.close=()=>{};return q;}});
+  const manager=new AgentManager(store,{executable:()=>'/fixture/claude',sdkLoader});
+  saveProfile({...profile,provider:'lmstudio',baseUrl:PROVIDERS.lmstudio.baseUrl});const local=readConfig().profiles.lmstudio;
+  const localSession=store.create({workspace:temp,profile:local,trusted:true});
+  await(await manager.start(localSession.id,'think',{thinking:true,effort:'high'})).promise;
+  assert.deepEqual(observed.at(-1).thinking,{type:'adaptive'});assert.equal(observed.at(-1).effort,'high');
+  assert.equal(store.get(localSession.id).thinking,true);assert.equal(store.get(localSession.id).effort,'high');
+  await(await manager.start(localSession.id,'plain',{})).promise;
+  assert.equal(observed.at(-1).thinking,undefined);assert.equal(observed.at(-1).effort,undefined);
+  saveProfile(profile);const custom=readConfig().profiles.custom;
+  const customSession=store.create({workspace:temp,profile:custom,trusted:true});
+  await(await manager.start(customSession.id,'think',{thinking:true,effort:'max'})).promise;
+  assert.deepEqual(observed.at(-1).thinking,{type:'adaptive'});assert.equal(observed.at(-1).effort,'max');
+  await(await manager.start(customSession.id,'plain',{})).promise;
+  assert.deepEqual(observed.at(-1).thinking,{type:'disabled'});
+  await assert.rejects(manager.start(customSession.id,'bad',{effort:'extreme'}),/effort/);
+});
+test('default response timeout allows long reasoning turns',()=>{
+  const manager=new AgentManager(new SessionStore(join(temp,'default-timeout-sessions')));
+  assert.ok(manager.responseTimeoutMs>=600000);
 });
 test('runtime questions require every answer and preserve multi-choice/custom text',async()=>{
   const p=readConfig().profiles.lmstudio,store=new SessionStore(join(temp,'question-sessions')),s=store.create({workspace:temp,profile:p,trusted:true});let decision;

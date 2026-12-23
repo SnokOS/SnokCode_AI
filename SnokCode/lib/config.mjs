@@ -5,6 +5,8 @@ import { DATA, CONFIG } from './paths.mjs';
 import { PROVIDERS } from './providers.mjs';
 
 const PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const PERMISSION_MODES = ['default', 'acceptEdits', 'bypassPermissions'];
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export function writeJSON(path, value) {
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -90,6 +92,7 @@ export function readConfig() {
       const parsed = JSON.parse(readFileSync(CONFIG, 'utf8'));
       if (parsed && typeof parsed === 'object' && parsed.profiles && typeof parsed.profiles === 'object') {
         parsed.profiles = Object.fromEntries(Object.entries(parsed.profiles).map(([id, profile]) => [id, normalizeProfile(id, profile)]));
+        parsed.preferences = parsed.preferences && typeof parsed.preferences === 'object' && !Array.isArray(parsed.preferences) ? parsed.preferences : {};
         return parsed;
       }
       throw new Error('Unexpected settings structure');
@@ -201,8 +204,39 @@ export function validateBaseURL(value) {
   if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('Remote endpoints require HTTPS');
   return url.href.replace(/\/+$/, '');
 }
+export function publicPreferences(config = readConfig()) {
+  const raw = config?.preferences && typeof config.preferences === 'object' && !Array.isArray(config.preferences) ? config.preferences : {};
+  return {
+    ...raw,
+    permissionMode: PERMISSION_MODES.includes(raw.permissionMode) ? raw.permissionMode : 'default',
+    thinking: raw.thinking === true,
+    effort: EFFORT_LEVELS.includes(raw.effort) ? raw.effort : 'medium'
+  };
+}
+export function savePreferences(patch = {}) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid preferences');
+  const config = readConfig();
+  const current = config.preferences && typeof config.preferences === 'object' && !Array.isArray(config.preferences) ? { ...config.preferences } : {};
+  if (patch.permissionMode !== undefined) {
+    if (!PERMISSION_MODES.includes(patch.permissionMode)) throw new Error('Unsupported permission mode');
+    current.permissionMode = patch.permissionMode;
+  }
+  if (patch.thinking !== undefined) {
+    if (typeof patch.thinking !== 'boolean') throw new Error('Thinking preference must be true or false');
+    current.thinking = patch.thinking;
+  }
+  if (patch.effort !== undefined) {
+    const effort = String(patch.effort).toLowerCase();
+    if (!EFFORT_LEVELS.includes(effort)) throw new Error('Unsupported effort level');
+    current.effort = effort;
+  }
+  config.preferences = current;
+  mkdirSync(DATA, { recursive: true, mode: 0o700 });
+  writeJSON(CONFIG, config);
+  return publicConfig(config);
+}
 export function publicConfig(config = readConfig()) {
-  return { ...config, profiles: Object.fromEntries(Object.entries(config.profiles).map(([k,v]) => {
+  return { ...config, preferences: publicPreferences(config), profiles: Object.fromEntries(Object.entries(config.profiles).map(([k,v]) => {
     const { key, ...safe } = v;
     const models = Array.isArray(v.models) && v.models.length ? v.models : (v.model ? [v.model] : []);
     return [k, { ...safe, id: v.id || k, provider: v.provider || k, models, hasKey: !!key }];

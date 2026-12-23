@@ -61,6 +61,31 @@ test('Responses streaming forwards text and tool argument deltas incrementally',
   assert.equal(events.at(-1).name,'message_stop');
 });
 
+test('Responses adapter maps thinking effort and reasoning output',async()=>{
+  const enabled=toResponsesRequest({...input,thinking:{type:'enabled'},output_config:{effort:'max'}},'m');
+  assert.deepEqual(enabled.reasoning,{effort:'high',summary:'auto'});
+  const low=toResponsesRequest({...input,thinking:{type:'adaptive'},effort:'low'},'m');
+  assert.deepEqual(low.reasoning,{effort:'low',summary:'auto'});
+  const off=toResponsesRequest({...input,thinking:{type:'disabled'}},'m');
+  assert.equal(off.reasoning,undefined);
+  const response=fromResponsesResponse({id:'r',status:'completed',output:[{type:'reasoning',summary:[{type:'summary_text',text:'Reasoned'}]},{type:'message',content:[{type:'output_text',text:'Answer'}]}]},'m');
+  assert.deepEqual(response.content[0],{type:'thinking',thinking:'Reasoned',signature:''});
+  assert.equal(response.content[1].text,'Answer');
+  const events=[];await translateResponsesStream(streamBody([
+    {type:'response.created',response:{id:'r2'}},
+    {type:'response.reasoning_summary_text.delta',item_id:'rs_1',output_index:0,delta:'Think '},
+    {type:'response.reasoning_summary_text.delta',item_id:'rs_1',output_index:0,delta:'more'},
+    {type:'response.reasoning_summary_text.done',item_id:'rs_1',output_index:0,text:'Think more'},
+    {type:'response.output_text.delta',item_id:'msg_1',output_index:1,content_index:0,delta:'Done'},
+    {type:'response.output_text.done',item_id:'msg_1',output_index:1,content_index:0,text:'Done'},
+    {type:'response.completed',response:{id:'r2',status:'completed',usage:{input_tokens:1,output_tokens:2}}}
+  ]),'m',(name,data)=>events.push({name,data}));
+  const starts=events.filter(e=>e.name==='content_block_start');
+  assert.equal(starts[0].data.content_block.type,'thinking');
+  assert.equal(starts[1].data.content_block.type,'text');
+  assert.deepEqual(events.filter(e=>e.data.delta?.type==='thinking_delta').map(e=>e.data.delta.thinking),['Think ','more']);
+});
+
 test('Responses adapter reports upstream errors without waiting', async t => {
   let reported;
   const app=await startResponsesAdapter({baseUrl:'https://example.test/v1',model:'m',key:'secret'},{fetchImpl:async()=>new Response(JSON.stringify({error:{message:'Bad secret'}}),{status:422}),onError:message=>{reported=message;}});t.after(()=>app.close());

@@ -69,15 +69,17 @@ async function main() {
     args = ['--resume',...args];
   }
   if (args.some(a => /dangerously-skip-permissions|permission-mode=bypassPermissions/.test(a)) || args.includes('bypassPermissions')) {
-    if (!process.stdin.isTTY) throw new Error('Unrestricted mode requires an interactive confirmation');
+    if (!process.stdin.isTTY) throw new Error('Turbo mode requires an interactive confirmation');
     const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const answer = await rl.question('Unrestricted mode can execute commands and change files without asking. Type UNRESTRICTED: '); rl.close();
-    if (answer !== 'UNRESTRICTED') throw new Error('Unrestricted mode cancelled');
+    const answer = await rl.question('Turbo mode can execute commands and change files without asking. Type TURBO: '); rl.close();
+    if (!['TURBO','UNRESTRICTED'].includes(answer)) throw new Error('Turbo mode cancelled');
   }
   const useAdapter = PROVIDERS[profile.provider].transport === 'openai';
   const adapter = !useAdapter ? null : profile.adapter === 'external' ? await startExternalAdapter(profile) : profile.adapter === 'responses' ? await startResponsesAdapter(profile) : await startAdapter(profile);
   const env = providerEnvironment(profile, { adapter });
-  if (adapter) env.MAX_THINKING_TOKENS = '0';
+  const prefs = config.preferences || {};
+  if (adapter && !prefs.thinking) env.MAX_THINKING_TOKENS = '0';
+  if (prefs.thinking && prefs.effort) env.CLAUDE_CODE_EFFORT_LEVEL = prefs.effort;
   console.log(`\nOfficial Snok Code AI → ${PROVIDERS[profile.provider].name} / ${profile.model}${useAdapter && profile.adapter === 'external' ? ` · external adapter (${profile.toolFormat || 'native'})` : useAdapter && profile.adapter === 'responses' ? ' · Responses API adapter' : ''}\nNon-Anthropic models have provider-dependent feature compatibility.\n`);
   try { await run(executableAt(), ['--model',profile.model,...args], { stdio:'inherit', env, cwd: process.cwd() }); }
   finally { await adapter?.close(); }

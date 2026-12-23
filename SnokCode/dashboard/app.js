@@ -7,7 +7,10 @@ import { ComposerRequests } from '/requests.js';
 const $=(s,root=document)=>root.querySelector(s);
 const $$=(s,root=document)=>[...root.querySelectorAll(s)];
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const state={config:{profiles:{}},providers:{},sessions:[],legacy:[],current:null,workspace:'',projectless:true,expandedProjects:new Set(),collapsedFolders:new Set(),selectedProfileId:null,editingNewAccount:false,selectedModels:[],snok:null,appVersion:'',runtime:{},responseTimeoutMs:120000,page:'studio',selectedProvider:'anthropic',models:[],attachments:[],running:false,runStatus:'idle',runStartedAt:null,runTimer:null,lastRunDurationMs:0,followOutput:true,durationNote:null,permissionMode:'default',activePermissionMode:'default',streaming:null,waiting:null,tools:new Map(),thinking:new Map(),seenEvents:new Set(),requestController:null};
+const EFFORT_LEVELS=['low','medium','high','xhigh','max'];
+const EFFORT_NAMES={low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max'};
+const storedPreference=(key,allowed,fallback)=>{try{const value=localStorage.getItem(key);return allowed.includes(value)?value:fallback;}catch{return fallback;}};
+const state={config:{profiles:{}},providers:{},sessions:[],legacy:[],current:null,workspace:'',projectless:true,expandedProjects:new Set(),collapsedFolders:new Set(),selectedProfileId:null,editingNewAccount:false,selectedModels:[],snok:null,appVersion:'',runtime:{},responseTimeoutMs:900000,page:'studio',selectedProvider:'anthropic',models:[],attachments:[],running:false,runStatus:'idle',runStartedAt:null,runTimer:null,lastRunDurationMs:0,followOutput:true,durationNote:null,permissionMode:storedPreference('portable-permission-mode',['default','acceptEdits','bypassPermissions'],'default'),activePermissionMode:'default',thinkingEnabled:storedPreference('portable-thinking',['true','false'],'false')==='true',effort:storedPreference('portable-effort',EFFORT_LEVELS,'medium'),activeThinking:false,activeEffort:'medium',streaming:null,waiting:null,tools:new Map(),thinking:new Map(),seenEvents:new Set(),requestController:null};
 let token=new URLSearchParams(location.hash.slice(1)).get('token')||sessionStorage.getItem('portable-token')||'';
 if(token){sessionStorage.setItem('portable-token',token);history.replaceState(null,'',location.pathname);}
 const profile=()=>state.config.profiles[state.config.active];
@@ -108,7 +111,19 @@ sidebarResizer.addEventListener('pointerdown',event=>{
 sidebarResizer.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();sidebarLayout.width=event.key==='Home'?220:event.key==='End'?480:Math.min(480,Math.max(220,sidebarLayout.width+(event.key==='ArrowLeft'?-10:10)));localStorage.setItem('portable-sidebar-width',String(sidebarLayout.width));applySidebarLayout();});
 sidebarResizer.ondblclick=()=>{sidebarLayout.width=240;localStorage.setItem('portable-sidebar-width','240');applySidebarLayout();};
 applySidebarLayout();
-const permissionNames={default:'Review actions',acceptEdits:'Allow file edits',bypassPermissions:'Unrestricted'};
+const permissionNames={default:'Review actions',acceptEdits:'Allow file edits',bypassPermissions:'Turbo'};
+function persistPreferences(patch){
+  try{for(const [key,value] of Object.entries(patch)){localStorage.setItem(key==='permissionMode'?'portable-permission-mode':key==='thinking'?'portable-thinking':'portable-effort',String(value));}}catch{}
+  api('/api/preferences',patch).catch(()=>{});
+}
+function syncThinkingControls(){
+  const toggle=$('#thinking-toggle'),picker=$('#effort-picker'),on=state.thinkingEnabled;
+  toggle.classList.toggle('active',on);toggle.setAttribute('aria-pressed',String(on));
+  toggle.title=on?'Deep thinking is on. The model reasons before answering.':'Deep thinking is off. Click to let the model reason longer before answering.';
+  picker.classList.toggle('inactive',!on);$('#effort-label').textContent=EFFORT_NAMES[state.effort]||'Medium';
+  $$('#effort-menu [data-effort]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.effort===state.effort)));
+  $('#composer').classList.toggle('thinking-on',on);
+}
 const requests=new ComposerRequests({panel:$('#composer-request'),prompt:$('#prompt'),decide:body=>api(`/api/sessions/${state.current.id}/approve`,body),changed:syncComposer});
 function syncComposer(){
   const pending=requests.active;
@@ -122,11 +137,14 @@ function syncComposer(){
   $('#send').innerHTML=pending?`${pending.sending?'Sending…':label}${icon('arrow-right')}`:icon('arrow-up');
   $('#prompt').disabled=!!state.current?.legacy||!!pending?.sending;
   $('#attach-button').disabled=state.running||!!state.current?.legacy||!!pending;
+  $('#thinking-toggle').disabled=!!state.current?.legacy||!!pending;
+  $('#effort-picker').disabled=!!state.current?.legacy||!!pending;
+  syncThinkingControls();
   const prompt=$('#prompt'),style=getComputedStyle(prompt),lineHeight=parseFloat(style.lineHeight)||23,padding=(parseFloat(style.paddingTop)||0)+(parseFloat(style.paddingBottom)||0),minHeight=Math.ceil(lineHeight*2+padding),maxHeight=Math.ceil(lineHeight*5+padding);
   prompt.style.height='auto';const target=Math.min(maxHeight,Math.max(minHeight,prompt.scrollHeight));prompt.style.height=`${target}px`;prompt.style.overflowY=prompt.scrollHeight>maxHeight?'auto':'hidden';
 }
 function closePermissions(focus=false){$('#permission-menu').hidden=true;$('#permission-picker').setAttribute('aria-expanded','false');if(focus)$('#permission-picker').focus();}
-function openPermissions(){ $('#permission-menu').hidden=false;$('#permission-picker').setAttribute('aria-expanded','true');$('#permission-menu [aria-pressed="true"]').focus(); }
+function openPermissions(){ closeEffortMenu();$('#permission-menu').hidden=false;$('#permission-picker').setAttribute('aria-expanded','true');$('#permission-menu [aria-pressed="true"]').focus(); }
 $('#permission-picker').onclick=()=>$('#permission-menu').hidden?openPermissions():closePermissions(true);
 document.addEventListener('click',e=>{if(!e.target.closest('.permission-control'))closePermissions();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#permission-menu').hidden){e.preventDefault();closePermissions(true);}});
@@ -135,12 +153,34 @@ $('#permission-menu').onkeydown=e=>{const buttons=$$('[data-permission]'),i=butt
 $$('[data-permission]').forEach(button=>button.onclick=async()=>{
   const mode=button.dataset.permission;closePermissions(true);
   if(mode==='bypassPermissions'&&state.permissionMode!==mode){
-    const confirmed=await dialog({title:'Allow unrestricted actions?',html:'<p>The next turn can change files and execute commands without approval. This does not restrict the agent to your workspace. Use only in an isolated environment you trust.</p><label for="confirmation-input">Type UNRESTRICTED to continue<input id="confirmation-input" required pattern="UNRESTRICTED" autocomplete="off"></label>',confirm:'Enable for next turn',value:()=>$('#confirmation-input').value==='UNRESTRICTED'});
+    const confirmed=await dialog({title:'Enable Turbo mode?',html:'<p>The next turn can change files and execute commands without approval. This does not restrict the agent to your workspace. Use only in an isolated environment you trust.</p><label for="confirmation-input">Type TURBO to continue<input id="confirmation-input" required pattern="TURBO" autocomplete="off"></label>',confirm:'Enable Turbo for next turn',value:()=>$('#confirmation-input').value==='TURBO'});
     if(!confirmed)return;
   }
-  state.permissionMode=mode;updateHeader();toast(state.running?`${permissionNames[mode]} selected for the next turn. The current turn is unchanged.`:`Permissions: ${permissionNames[mode]}.`);
+  state.permissionMode=mode;persistPreferences({permissionMode:mode});updateHeader();toast(state.running?`${permissionNames[mode]} selected for the next turn. The current turn is unchanged.`:`Permissions: ${permissionNames[mode]}.`);
 });
 $('#settings-permissions').onclick=()=>{setPage('studio');openPermissions();};
+function closeEffortMenu(focus=false){const menu=$('#effort-menu');if(!menu)return;menu.hidden=true;$('#effort-picker').setAttribute('aria-expanded','false');if(focus)$('#effort-picker').focus();}
+function openEffortMenu(){
+  if($('#effort-picker').disabled)return;closePermissions();
+  const menu=$('#effort-menu');menu.hidden=false;$('#effort-picker').setAttribute('aria-expanded','true');
+  (menu.querySelector('[data-effort][aria-selected="true"]')||menu.querySelector('[data-effort]'))?.focus();
+}
+$('#effort-picker').onclick=()=>$('#effort-menu').hidden?openEffortMenu():closeEffortMenu(true);
+$('#effort-picker').onkeydown=e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();openEffortMenu();}};
+document.addEventListener('click',e=>{if(!e.target.closest('.effort-control'))closeEffortMenu();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#effort-menu').hidden){e.preventDefault();closeEffortMenu(true);}});
+$('#effort-menu').addEventListener('focusout',e=>{if(!e.currentTarget.parentElement.contains(e.relatedTarget))closeEffortMenu();});
+$('#effort-menu').onkeydown=e=>{const options=$$('#effort-menu [data-effort]'),i=options.indexOf(document.activeElement);if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();options[e.key==='Home'?0:e.key==='End'?options.length-1:(i+(e.key==='ArrowDown'?1:options.length-1))%options.length]?.focus();}};
+$$('#effort-menu [data-effort]').forEach(button=>button.onclick=()=>{
+  const effort=button.dataset.effort;if(!EFFORT_LEVELS.includes(effort))return;
+  state.effort=effort;persistPreferences({effort});closeEffortMenu(true);syncThinkingControls();
+  toast(`Thinking effort: ${EFFORT_NAMES[effort]}.${state.thinkingEnabled?'':' Turn on Deep thinking to use it.'}`);
+});
+$('#thinking-toggle').onclick=()=>{
+  state.thinkingEnabled=!state.thinkingEnabled;persistPreferences({thinking:state.thinkingEnabled});syncThinkingControls();
+  toast(state.thinkingEnabled?`Deep thinking on · ${EFFORT_NAMES[state.effort]} effort.`:'Deep thinking off.');
+  $('#prompt').focus();
+};
 
 let dialogResolve=null;
 function dialog({title,html,confirm='Continue',cancel='Cancel',value}){
@@ -258,9 +298,10 @@ function updateHeader(){
   if(hasSession){const fav=!!state.current.favorite;$('#favorite-session-icon').innerHTML=icon(fav?'star-filled':'star');$('#favorite-session').classList.toggle('active',fav);$('#favorite-session').setAttribute('aria-label',fav?'Remove from favorites':'Add to favorites');$('#favorite-session').title=fav?'Remove from favorites':'Add to favorites';}
   const mode=state.running?state.activePermissionMode:state.permissionMode,danger=mode==='bypassPermissions';
   $('#detail-permissions').textContent=permissionNames[mode];$('#permission-label').textContent=permissionNames[state.permissionMode];$('#permission-picker').classList.toggle('danger',state.permissionMode==='bypassPermissions');
+  $('#permission-picker>span:first-child').innerHTML=icon(state.permissionMode==='bypassPermissions'?'zap':'shield');
   $$('[data-permission]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.permission===state.permissionMode)));
-  $('.composer-foot>span:first-child').innerHTML=icon(danger?'alert':'shield')+(state.running&&mode!==state.permissionMode?`Current turn: ${permissionNames[mode]}. Next: ${permissionNames[state.permissionMode]}.`:danger?'Unrestricted mode. Actions run without approval.':mode==='acceptEdits'?'File edits allowed. Other permission checks remain on.':'You stay in control. Approvals are on.');
-  $('#settings-version').textContent=displayRuntimeVersion(state.runtime.version)||'Not installed';$('#health-runtime').textContent=state.runtime.installed?'Ready':'Not installed';renderModelSwitcher();renderContextMeter();
+  $('.composer-foot>span:first-child').innerHTML=icon(danger?'zap':'shield')+(state.running&&mode!==state.permissionMode?`Current turn: ${permissionNames[mode]}. Next: ${permissionNames[state.permissionMode]}.`:danger?'Turbo mode. Actions run without approval.':mode==='acceptEdits'?'File edits allowed. Other permission checks remain on.':'You stay in control. Approvals are on.');
+  $('#settings-version').textContent=displayRuntimeVersion(state.runtime.version)||'Not installed';$('#health-runtime').textContent=state.runtime.installed?'Ready':'Not installed';renderModelSwitcher();renderContextMeter();syncThinkingControls();
 }
 $('#favorite-session').onclick=()=>{if(state.current&&!state.current.legacy)toggleFavorite(state.current.id);};
 $('#rename-session').onclick=()=>{if(state.current&&!state.current.legacy)renameSession(state.current.id);};
@@ -447,11 +488,35 @@ function renderChatTool(event){
   el.innerHTML=`<summary title="Expand ${escape(event.name)} details"><span class="chat-tool-icon">${icon(event.name==='Read'?'review':'terminal')}</span><span class="chat-tool-name">${escape(event.name)}</span><span class="step-separator">·</span><span class="chat-tool-summary">${escape(compactToolSummary(event.name,event.input))}</span><span class="chat-tool-state ${escape(event.status)}">${escape(event.status)}</span><span class="chat-tool-chevron">${icon('chevron')}</span></summary><div class="chat-tool-body"><div class="chat-tool-section"><span>INPUT</span><pre>${escape(toolInput(event.name,event.input))}</pre></div><div class="chat-tool-result" hidden><span>OUTPUT</span><pre></pre></div></div>`;
   return appendTimelineStep(el);
 }
+function thinkingElement(id,effort,streaming=false){
+  let el=state.thinking.get(id);
+  if(el){
+    if(streaming&&!el.classList.contains('streaming')){el.classList.add('streaming');el.open=true;}
+    return el;
+  }
+  el=document.createElement('details');el.className=`thinking-step${streaming?' streaming':''}`;el.dataset.thinkingId=id;if(streaming)el.open=true;
+  el.innerHTML=`<summary title="Expand model thinking">${icon('brain')}<span class="thinking-title">Deep thinking</span><span class="thinking-effort" hidden></span><span class="step-separator">·</span><span class="thinking-status">${streaming?'Thinking…':'Thought'}</span><span class="thinking-chevron">${icon('chevron')}</span></summary><div class="thinking-text"></div>`;
+  state.thinking.set(id,el);appendTimelineStep(el);
+  return el;
+}
+function setThinkingEffort(el,effort){
+  const badge=el.querySelector('.thinking-effort'),name=EFFORT_NAMES[effort]||EFFORT_NAMES[state.activeEffort]||'Medium';
+  badge.textContent=name;badge.hidden=false;badge.title=`Thinking effort: ${name}`;
+}
 function renderThinking(event){
-  if(!event.text?.trim()||state.thinking.has(event.id))return;
-  const el=document.createElement('details');el.className='thinking-step';el.dataset.thinkingId=event.id;
-  el.innerHTML=`<summary title="Expand model thinking">${icon('spark')}<span>Think</span><span class="step-separator">·</span><span class="thinking-chevron">${icon('chevron')}</span></summary><div></div>`;
-  el.querySelector('div').textContent=event.text;state.thinking.set(event.id,el);appendTimelineStep(el);
+  if(!event.text?.trim())return;
+  const el=thinkingElement(event.id,event.effort,false);
+  el.querySelector('.thinking-text').textContent=event.text;
+  el.classList.remove('streaming');el.querySelector('.thinking-status').textContent='Thought';
+  setThinkingEffort(el,event.effort);
+  scrollConversation();
+}
+function renderThinkingDelta(event){
+  const text=event.text||'';if(!text)return;
+  const el=thinkingElement(event.id,event.effort,true);
+  el.querySelector('.thinking-text').textContent+=text;
+  setThinkingEffort(el,event.effort);
+  scrollConversation();
 }
 function renderHistoryNote(text){const el=document.createElement('p');el.className='history-note';el.innerHTML=`${icon('info')}${escape(text)}`;appendTimelineStep(el);}
 function scrollConversation(force=false){
@@ -463,7 +528,7 @@ async function loadSession(id,legacy=false){
   if(!legacy&&state.current?.id===id){setPage('studio');scrollConversation(true);return;}
   resetSession();const s=legacy?state.legacy.find(x=>x.id===id):await api(`/api/sessions/${id}`);state.current=s;state.lastRunDurationMs=Number(s.durationMs)||0;state.workspace=s.workspace||state.workspace;state.projectless=!!s.projectless;state.activePermissionMode=s.permissionMode||'default';
   if(legacy)s.messages?.forEach(m=>addMessage(m.role,typeof m.content==='string'?m.content:pretty(m.content)));
-  else for(const event of s.transcript||[])renderEvent(event,true);
+  else{const transcript=$('#transcript');transcript.classList.add('replaying');try{for(const event of s.transcript||[])renderEvent(event,true);}finally{transcript.classList.remove('replaying');}}
   if(!['running','queued','awaiting_approval'].includes(s.status))requests.clear();
   setRunStatus(s.status||'idle');updateUsage(s.usage,s.costUSD);updateHeader();renderSessions();setPage('studio');
   if(legacy){$('#prompt').disabled=true;$('#run-status').textContent='Legacy OpenClaude history · read-only. Start a new session to use Snok Code AI.';}
@@ -474,7 +539,7 @@ function showWaiting(status){
   if(state.streaming)return;
   if(!state.waiting){
     const el=document.createElement('article');el.className='message assistant model-waiting';el.setAttribute('role','status');el.setAttribute('aria-live','polite');
-    el.innerHTML=`<div class="message-header"><span class="avatar">${icon('spark')}</span>Agent</div><div class="message-body"><span>Thinking</span><span class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>`;
+    el.innerHTML=`<div class="message-header"><span class="avatar">${icon('spark')}</span>Agent</div><div class="message-body"><span>${state.activeThinking?'Deep thinking':'Thinking'}</span><span class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>`;
     $('#transcript').append(el);$('#welcome').hidden=true;state.waiting=el;scrollConversation();
   }
 }
@@ -518,7 +583,7 @@ function updateUsage(usage,cost){
 }
 function renderEvent(event,replay=false,sessionId=state.current?.id){
   if(sessionId&&state.current?.id!==sessionId)return;
-  if(event.eventId&&event.type!=='delta'){if(state.seenEvents.has(event.eventId))return;state.seenEvents.add(event.eventId);}
+  if(event.eventId&&!['delta','thinking_delta'].includes(event.type)){if(state.seenEvents.has(event.eventId))return;state.seenEvents.add(event.eventId);}
   if(event.type==='status')setRunStatus(event.status);
   if(event.type==='autofree'){if(state.current)state.current.model=`${event.providerName} · ${event.model}`;updateHeader();renderModelSwitcher();if(!replay&&event.switched)toast(`Auto:FREE moved to ${event.providerName} · ${event.model} (${event.reason}).`);}
   if(event.type==='delta'){
@@ -535,6 +600,7 @@ function renderEvent(event,replay=false,sessionId=state.current?.id){
       if(event.role==='user'&&state.waiting)state.waiting.before(el);
     }
   }
+  if(event.type==='thinking_delta'){clearWaiting();renderThinkingDelta(event);}
   if(event.type==='thinking'){clearWaiting();renderThinking(event);}
   if(event.type==='history_note')renderHistoryNote(event.text);
   if(event.type==='tool'){
@@ -580,9 +646,9 @@ $('#composer').onsubmit=async e=>{
     if(!await ensureSession())return;
     const uploaded=state.attachments.length?await uploadAttachments():[];
     const prompt=written||'Please inspect the attached files and help me continue this project.';
-    state.attachments=[];renderAttachments();state.followOutput=true;$('#prompt').value='';$('#prompt').style.height='';setPage('studio');state.activePermissionMode=state.permissionMode;scrollConversation(true);
+    state.attachments=[];renderAttachments();state.followOutput=true;$('#prompt').value='';$('#prompt').style.height='';setPage('studio');state.activePermissionMode=state.permissionMode;state.activeThinking=state.thinkingEnabled;state.activeEffort=state.effort;scrollConversation(true);
     const sessionId=state.current.id;
-    await consumeRun(`/api/sessions/${sessionId}/run`,{prompt,attachments:uploaded.map(file=>file.id),permissionMode:state.permissionMode,...(state.permissionMode==='bypassPermissions'?{confirmation:'UNRESTRICTED'}:{})},sessionId);
+    await consumeRun(`/api/sessions/${sessionId}/run`,{prompt,attachments:uploaded.map(file=>file.id),permissionMode:state.permissionMode,thinking:state.thinkingEnabled,effort:state.effort,...(state.permissionMode==='bypassPermissions'?{confirmation:'TURBO'}:{})},sessionId);
   }catch(err){toast(err.message);}
 };
 $('#prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#composer').requestSubmit();}});
@@ -1096,6 +1162,11 @@ async function init(){
   const data=await api('/api/bootstrap');
   if(data.app){document.title=`${data.app.display} — Studio`;$('#app-version').textContent=`STUDIO · v${data.app.version}`;}
   Object.assign(state,{config:data.config,providers:data.providers,sessions:data.sessions,runtime:data.runtime,workspace:data.workspace,responseTimeoutMs:data.responseTimeoutMs||state.responseTimeoutMs,snok:data.snok||null,appVersion:data.app?.version||''});
+  const prefs=data.config?.preferences||{};
+  state.permissionMode=['default','acceptEdits','bypassPermissions'].includes(prefs.permissionMode)?prefs.permissionMode:'default';
+  state.thinkingEnabled=prefs.thinking===true;
+  state.effort=EFFORT_LEVELS.includes(prefs.effort)?prefs.effort:'medium';
+  try{localStorage.setItem('portable-permission-mode',state.permissionMode);localStorage.setItem('portable-thinking',String(state.thinkingEnabled));localStorage.setItem('portable-effort',state.effort);}catch{}
   $('#health-connection').textContent='Connected';updateHeader();resetSession();renderProviders();renderAboutSnok();await refreshSessions();$('#send').disabled=true;
   setupTerminal(data.runtime?.platform||'');refreshLights();pollTray();setInterval(()=>{if(!document.hidden)refreshLights();},20000);
 }

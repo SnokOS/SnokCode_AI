@@ -19,9 +19,87 @@ function toolResultContent(block) {
   for(const part of block.content){if(part.type==='text')text.push(part.text);else if(part.type==='image')images.push(imageContent(part));else throw new Error(`Unsupported content: ${part.type}`);}
   return {text:text.join('\n'),images};
 }
-export function translateRequest(body, model, {toolMetadata}={}) {
+const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export function normalizeEffort(value) {
+  const effort = String(value ?? '').toLowerCase();
+  return EFFORT_LEVELS.includes(effort) ? effort : '';
+}
+function providerKind(provider, baseUrl) {
+  const id = String(provider || '').toLowerCase();
+  const url = String(baseUrl || '').toLowerCase();
+  if (id === 'openrouter' || url.includes('openrouter.ai')) return 'openrouter';
+  if (id === 'deepseek' || url.includes('deepseek.com')) return 'deepseek';
+  if (id === 'openai' || url.includes('api.openai.com')) return 'openai';
+  if (id === 'gemini' || url.includes('generativelanguage.googleapis.com')) return 'gemini';
+  return 'compatible';
+}
+function chatEffort(effort) {
+  return effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
+}
+function deepSeekEffort(effort) {
+  return effort === 'low' ? 'low' : effort === 'max' ? 'max' : 'high';
+}
+function applyReasoning(request, body, { provider, baseUrl } = {}) {
+  const thinking = body.thinking;
+  const type = typeof thinking === 'string' ? thinking : thinking?.type;
+  const effort = normalizeEffort(body.output_config?.effort ?? body.effort ?? thinking?.effort);
+  const enabled = type === 'enabled' || type === 'adaptive';
+  const disabled = type === 'disabled';
+  if (!enabled && !disabled) return;
+  const kind = providerKind(provider, baseUrl);
+  if (disabled) {
+    if (kind === 'openrouter') request.reasoning = { effort: 'none' };
+    else if (kind === 'deepseek') request.thinking = { type: 'disabled' };
+    return;
+  }
+  const level = effort || 'medium';
+  if (kind === 'openrouter') request.reasoning = { effort: level };
+  else if (kind === 'deepseek') {
+    request.thinking = { type: 'enabled' };
+    request.reasoning_effort = deepSeekEffort(level);
+  } else {
+    request.reasoning_effort = chatEffort(level);
+  }
+}
+function reasoningText(message = {}) {
+  if (typeof message.reasoning_content === 'string' && message.reasoning_content) return message.reasoning_content;
+  if (typeof message.reasoning === 'string' && message.reasoning) return message.reasoning;
+  const parts = [];
+  const push = value => {
+    if (!value) return;
+    if (typeof value === 'string') { parts.push(value); return; }
+    if (Array.isArray(value)) { for (const item of value) push(item); return; }
+    if (typeof value === 'object') {
+      if (typeof value.text === 'string') parts.push(value.text);
+      else if (typeof value.summary === 'string') parts.push(value.summary);
+      else if (typeof value.content === 'string') parts.push(value.content);
+    }
+  };
+  push(message.reasoning_details);
+  if (!parts.length) push(message.reasoning);
+  return parts.join('');
+}
+function deltaReasoning(delta = {}) {
+  if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) return delta.reasoning_content;
+  if (typeof delta.reasoning === 'string' && delta.reasoning) return delta.reasoning;
+  if (Array.isArray(delta.reasoning_details)) {
+    return delta.reasoning_details.map(part => typeof part === 'string' ? part : (part?.text || part?.summary || '')).join('');
+  }
+  if (delta.reasoning && typeof delta.reasoning === 'object') {
+    if (typeof delta.reasoning.text === 'string') return delta.reasoning.text;
+    if (typeof delta.reasoning.summary === 'string') return delta.reasoning.summary;
+  }
+  return '';
+}
+function upstreamSignal(controller) {
+  const raw = process.env.PORTABLE_AI_UPSTREAM_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return controller.signal;
+  const ms = Number(raw);
+  if (!Number.isFinite(ms) || ms <= 0) return controller.signal;
+  return AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]);
+}
+export function translateRequest(body, model, {toolMetadata, provider, baseUrl}={}) {
   if (!Array.isArray(body.messages)) throw new Error('messages must be an array');
-  if (body.thinking && body.thinking.type !== 'disabled') throw new Error('Extended thinking is unavailable through the Chat Completions adapter. Disable thinking for this provider.');
   const messages = [];
   if (body.system) messages.push({ role: 'system', content: textContent(body.system) });
   for (const message of body.messages) {
@@ -32,6 +110,9 @@ export function translateRequest(body, model, {toolMetadata}={}) {
     const content = []; const calls = []; const results = [];
     for (const b of message.content || []) {
       if (b.type === 'text') content.push({ type: 'text', text: b.text });
+      else if ((b.type === 'thinking' || b.type === 'redacted_thinking') && message.role === 'assistant') {
+        // Reasoning blocks are provider output only; Chat Completions history does not accept them.
+      }
       else if (b.type === 'image' && message.role === 'user') {
         content.push(imageContent(b));
       } else if (b.type === 'tool_use' && message.role === 'assistant') {
@@ -62,6 +143,7 @@ export function translateRequest(body, model, {toolMetadata}={}) {
     if (c.disable_parallel_tool_use) request.parallel_tool_calls = false;
   }
   if (request.stream) request.stream_options = { include_usage: true };
+  applyReasoning(request, body, { provider, baseUrl });
   return request;
 }
 const stopReason = reason => reason === 'tool_calls' || reason === 'function_call' ? 'tool_use' : reason === 'length' ? 'max_tokens' : 'end_turn';
@@ -71,6 +153,8 @@ export function translateResponse(body, model, {onToolCall=()=>{}}={}) {
   if (!choice) throw new Error('Provider returned no completion');
   if (choice.finish_reason === 'content_filter' || choice.message?.refusal) throw new Error('Provider refused the request');
   const content = [];
+  const thinking = reasoningText(choice.message);
+  if (thinking) content.push({ type: 'thinking', thinking, signature: '' });
   if (choice.message?.content) content.push({ type: 'text', text: choice.message.content });
   for (const call of choice.message?.tool_calls || []) {onToolCall(call.id,call.extra_content);content.push({ type: 'tool_use', id: call.id, name: call.function.name, input: JSON.parse(call.function.arguments) });}
   return { id: body.id || `msg_${randomUUID()}`, type: 'message', role: 'assistant', model, content, stop_reason: stopReason(choice.finish_reason), stop_sequence: null, usage: usage(body.usage) };
@@ -78,7 +162,9 @@ export function translateResponse(body, model, {onToolCall=()=>{}}={}) {
 
 export async function translateStream(body, model, send, {onToolCall=()=>{}}={}) {
   send('message_start', { type: 'message_start', message: { id: `msg_${randomUUID()}`, type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: usage() } });
-  let next = 0, textIndex = null, finish = null, counts = usage(); const calls = new Map();
+  let next = 0, textIndex = null, thinkingIndex = null, finish = null, counts = usage(); const calls = new Map();
+  const closeThinking = () => { if (thinkingIndex !== null) { send('content_block_stop', { type: 'content_block_stop', index: thinkingIndex }); thinkingIndex = null; } };
+  const closeText = () => { if (textIndex !== null) { send('content_block_stop', { type: 'content_block_stop', index: textIndex }); textIndex = null; } };
   for await (const data of sseData(body)) {
     if (data === '[DONE]') break;
     const chunk = JSON.parse(data);
@@ -88,7 +174,14 @@ export async function translateStream(body, model, send, {onToolCall=()=>{}}={})
     if (choice.finish_reason) finish = choice.finish_reason;
     const delta = choice.delta || {};
     if (delta.refusal || finish === 'content_filter') throw new Error('Provider refused the request');
+    const thinking = deltaReasoning(delta);
+    if (thinking) {
+      closeText();
+      if (thinkingIndex === null) { thinkingIndex = next++; send('content_block_start', { type: 'content_block_start', index: thinkingIndex, content_block: { type: 'thinking', thinking: '' } }); }
+      send('content_block_delta', { type: 'content_block_delta', index: thinkingIndex, delta: { type: 'thinking_delta', thinking } });
+    }
     if (delta.content) {
+      closeThinking();
       if (textIndex === null) { textIndex = next++; send('content_block_start', { type: 'content_block_start', index: textIndex, content_block: { type: 'text', text: '' } }); }
       send('content_block_delta', { type: 'content_block_delta', index: textIndex, delta: { type: 'text_delta', text: delta.content } });
     }
@@ -99,7 +192,8 @@ export async function translateStream(body, model, send, {onToolCall=()=>{}}={})
     }
   }
   if (!finish) throw new Error('Provider stream ended without a completion marker');
-  if(textIndex!==null)send('content_block_stop',{type:'content_block_stop',index:textIndex});
+  closeThinking();
+  closeText();
   // Tool arguments can arrive as arbitrarily fragmented JSON. Emit only validated objects.
   for (const call of calls.values()) {
     call.index=next++;
@@ -139,9 +233,9 @@ export async function startAdapter(profile, { fetchImpl = fetch, onError = () =>
         return json(res, 200, { input_tokens: count, estimated: true });
       }
       const remember=(id,metadata)=>{if(id&&metadata)toolMetadata.set(id,metadata);};
-      const request = translateRequest(body, profile.model,{toolMetadata});
+      const request = translateRequest(body, profile.model,{toolMetadata,provider:profile.provider||profile.id,baseUrl:profile.baseUrl});
       const upstream = await fetchImpl(`${profile.baseUrl.replace(/\/+$/,'')}/chat/completions`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...(profile.key ? { Authorization: `Bearer ${profile.key}` } : {}) }, body: JSON.stringify(request), redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)])
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...(profile.key ? { Authorization: `Bearer ${profile.key}` } : {}) }, body: JSON.stringify(request), redirect: 'error', signal: upstreamSignal(controller)
       });
       if (!upstream.ok) {
         const status = upstream.status, message = await upstreamError(upstream, 'Provider', profile.key);onError(message);
@@ -153,6 +247,7 @@ export async function startAdapter(profile, { fetchImpl = fetch, onError = () =>
       } else json(res, 200, translateResponse(await upstream.json(), profile.model,{onToolCall:remember}));
     } catch (error) {
       let message = error.message;
+      if (error?.name === 'TimeoutError' || /aborted due to timeout/i.test(message)) message = 'The provider did not respond in time. The request was stopped; try again, lower the thinking effort, or choose another model.';
       if (profile.key) message = message.split(profile.key).join('[REDACTED]');
       if(!controller.signal.aborted)onError(message);
       const value = { type: 'error', error: { type: 'invalid_request_error', message } };

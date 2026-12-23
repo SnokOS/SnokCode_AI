@@ -8,12 +8,34 @@ test('preserves system prompt, model, text, tool schemas, choices and tool resul
   const req=translateRequest({...input,tools:[{name:'Read',description:'Read file',input_schema:{type:'object'}}],tool_choice:{type:'any',disable_parallel_tool_use:true},messages:[...input.messages,{role:'assistant',content:[{type:'text',text:'Reading'},{type:'tool_use',id:'a',name:'Read',input:{file_path:'a.txt'}}]},{role:'user',content:[{type:'tool_result',tool_use_id:'a',content:[{type:'text',text:'file data'}]}]}]},'chosen-model');
   assert.equal(req.model,'chosen-model');assert.equal(req.messages[0].content,'Keep every instruction.');assert.equal(req.messages.at(-1).role,'tool');assert.equal(req.messages.at(-1).tool_call_id,'a');assert.equal(req.messages[2].tool_calls[0].function.arguments,'{"file_path":"a.txt"}');assert.equal(req.tool_choice,'required');assert.equal(req.parallel_tool_calls,false);
 });
-test('rejects unsupported thinking, content, tools and roles',()=>{
-  assert.throws(()=>translateRequest({...input,thinking:{type:'enabled'}},'m'),/thinking/);
+test('rejects unsupported content, tools and roles and maps thinking effort for providers',()=>{
   assert.throws(()=>translateRequest({...input,messages:[{role:'user',content:[{type:'document'}]}]},'m'),/Unsupported/);
   assert.throws(()=>translateRequest({...input,tools:[{type:'web_search_20250305'}]},'m'),/Server tool/);
   assert.throws(()=>translateRequest({...input,messages:[{role:'invalid',content:'x'}]},'m'),/role/);
   assert.equal(translateRequest({...input,messages:[{role:'system',content:'Keep runtime reminder'}]},'m').messages[1].content,'Keep runtime reminder');
+  const enabled={...input,thinking:{type:'enabled'},output_config:{effort:'high'}};
+  assert.equal(translateRequest(enabled,'m',{provider:'openai'}).reasoning_effort,'high');
+  assert.equal(translateRequest(enabled,'m',{provider:'openai'}).reasoning,undefined);
+  assert.deepEqual(translateRequest(enabled,'m',{provider:'openrouter'}).reasoning,{effort:'high'});
+  const deepseek=translateRequest({...input,thinking:{type:'adaptive'},effort:'max'},'m',{provider:'deepseek'});
+  assert.deepEqual(deepseek.thinking,{type:'enabled'});assert.equal(deepseek.reasoning_effort,'max');
+  const disabled={...input,thinking:{type:'disabled'}};
+  assert.equal(translateRequest(disabled,'m',{provider:'openai'}).reasoning_effort,undefined);
+  assert.deepEqual(translateRequest(disabled,'m',{provider:'deepseek'}).thinking,{type:'disabled'});
+  assert.deepEqual(translateRequest(disabled,'m',{provider:'openrouter'}).reasoning,{effort:'none'});
+  const history=translateRequest({...input,messages:[{role:'assistant',content:[{type:'thinking',thinking:'private'},{type:'text',text:'Answer'}]}]},'m');
+  assert.equal(history.messages.at(-1).content,'Answer');
+});
+test('translates provider reasoning into thinking blocks and stream deltas',async()=>{
+  const body=translateResponse({id:'r',choices:[{message:{content:'Answer',reasoning_content:'Step one'},finish_reason:'stop'}]},'m');
+  assert.deepEqual(body.content[0],{type:'thinking',thinking:'Step one',signature:''});
+  assert.deepEqual(body.content[1],{type:'text',text:'Answer'});
+  const frames=[{choices:[{delta:{reasoning_content:'Think '}}]},{choices:[{delta:{reasoning_content:'more'}}]},{choices:[{delta:{content:'Done'},finish_reason:'stop'}]},'[DONE]'];
+  const events=[];await translateStream(chunks(frames),'m',(name,data)=>events.push(data));
+  const starts=events.filter(e=>e.type==='content_block_start');
+  assert.equal(starts[0].content_block.type,'thinking');assert.equal(starts[1].content_block.type,'text');
+  assert.deepEqual(events.filter(e=>e.delta?.type==='thinking_delta').map(e=>e.delta.thinking),['Think ','more']);
+  assert.deepEqual(events.filter(e=>e.type==='content_block_stop').map(e=>e.index),[0,1]);
 });
 test('translates image blocks and error tool results without removing them',()=>{
   const image={type:'image',source:{type:'base64',media_type:'image/png',data:'AAAA'}};

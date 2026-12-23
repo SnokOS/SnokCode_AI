@@ -4,7 +4,7 @@ import { join, extname } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ROOT, DATA, RUNTIME, LOGS, CHAT_WORKSPACE } from '../lib/paths.mjs';
-import { readConfig, publicConfig, saveProfile, activateProfile, deleteProfile, cleanModel, redact, validateBaseURL } from '../lib/config.mjs';
+import { readConfig, publicConfig, saveProfile, activateProfile, deleteProfile, cleanModel, redact, validateBaseURL, savePreferences, publicPreferences } from '../lib/config.mjs';
 import { PROVIDERS, discoverModels, testConnection } from '../lib/providers.mjs';
 import { runtimeStatus, installRuntime, rollbackRuntime, listLogs } from '../lib/runtime.mjs';
 import { SessionStore } from '../lib/sessions.mjs';
@@ -73,6 +73,8 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
       if(url.pathname==='/api/bootstrap'&&req.method==='GET'){const config=readConfig();store.syncNative(config,new Set(manager.runs.keys()));return json(res,200,{config:publicConfig(config),providers:PROVIDERS,adapterOptions:['builtin','external','responses'],externalAdapterAvailable:externalAdapterAvailable(),sessions:store.list(),runtime:await runtimeStatus(),workspace:ROOT,responseTimeoutMs:manager.responseTimeoutMs,app:APP,snok:SNOK});}
       if(url.pathname==='/api/about'&&req.method==='GET')return json(res,200,{app:APP,snok:SNOK,updateRepo:updateModule.UPDATE_REPO_URL});
       if(url.pathname==='/api/config'&&req.method==='GET')return json(res,200,publicConfig());
+      if(url.pathname==='/api/preferences'&&req.method==='GET')return json(res,200,{preferences:publicPreferences(readConfig())});
+      if(url.pathname==='/api/preferences'&&req.method==='POST')return json(res,200,{preferences:savePreferences(body).preferences});
       if(url.pathname==='/api/config/key'&&req.method==='GET'){
         const provider=url.searchParams.get('provider')||url.searchParams.get('profileId')||url.searchParams.get('id'),config=readConfig(),profile=config.profiles[provider];
         if(!profile&&!PROVIDERS[provider])throw new Error('Unknown provider');
