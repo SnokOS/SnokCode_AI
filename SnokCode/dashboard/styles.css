@@ -315,3 +315,99 @@ select option,select optgroup{background:var(--surface);color:var(--text)}
   .message.user+.message.assistant::before,.message.user+.message.assistant::after,.thinking-step.streaming summary>svg{animation:none}
   .message.user,.message.assistant{animation:none}
 }
+
+/* Capability warning inside the composer (e.g. web search unsupported) */
+.composer.has-warning{border-color:color-mix(in srgb,var(--warning) 55%,var(--line))}
+.capability-warning{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 16px;border-bottom:1px solid color-mix(in srgb,var(--warning) 35%,var(--line));background:color-mix(in srgb,var(--warning) 10%,var(--surface))}
+.capability-warning-copy{display:flex;align-items:flex-start;gap:10px;min-width:0}
+.capability-warning-icon{display:flex;color:var(--warning);padding-top:1px}
+.capability-warning-icon svg{width:16px;height:16px}
+.capability-warning-copy strong{display:block;font-size:12px;font-weight:600;color:var(--text)}
+.capability-warning-copy p{margin-top:2px;font-size:11px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
+.capability-warning-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.capability-warning-actions button{padding:7px 11px;border-radius:7px;font-size:11px;font-weight:550;white-space:nowrap}
+.capability-warning-actions .primary{background:var(--accent);color:var(--accent-ink)}
+.capability-warning-actions .secondary{border:1px solid var(--line);color:var(--muted)}
+.capability-warning-actions .secondary:hover{border-color:var(--error);color:var(--error)}
+
+/* Slash command suggestions */
+.slash-menu{position:absolute;left:0;right:0;bottom:calc(100% + 10px);max-height:min(330px,45dvh);overflow:auto;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);z-index:45;color:var(--text)}
+.slash-option{display:flex;align-items:center;gap:11px;width:100%;padding:10px 11px;border-radius:10px;text-align:left;color:var(--text);min-width:0}
+.slash-option:hover,.slash-option.active,.slash-option:focus-visible{background:var(--hover);outline:0}
+.slash-option.active{background:var(--accent-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+.slash-icon{display:flex;align-items:center;justify-content:center;width:26px;height:26px;flex-shrink:0;border-radius:7px;background:var(--raised);color:var(--muted)}
+.slash-option.active .slash-icon{background:var(--accent-bg);color:var(--accent)}
+.slash-icon svg{width:15px;height:15px}
+.slash-copy{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.slash-copy strong{font-size:12px;font-weight:600;white-space:nowrap}
+.slash-copy small{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.slash-token{font:500 10px/1.2 var(--mono);color:var(--dim);white-space:nowrap}
+.slash-chevron{display:flex;color:var(--dim);transform:rotate(-90deg);flex-shrink:0}
+.slash-chevron svg{width:13px;height:13px}
+
+/* Top-right notifications */
+.notifications{position:fixed;top:16px;right:16px;z-index:260;display:flex;flex-direction:column;gap:10px;width:min(360px,calc(100vw - 32px));pointer-events:none}
+.notification{position:relative;display:flex;align-items:flex-start;gap:10px;padding:12px 12px 14px;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;pointer-events:auto;animation:notification-in .24s ease both}
+.notification.leaving{animation:notification-out .22s ease both}
+.notification-success{border-left-color:#4ccf7a}
+.notification-warning{border-left-color:var(--warning)}
+.notification-error{border-left-color:var(--error)}
+.notification-icon{display:flex;align-items:center;justify-content:center;width:24px;height:24px;flex-shrink:0;border-radius:7px;background:var(--accent-bg);color:var(--accent)}
+.notification-success .notification-icon{background:color-mix(in srgb,#4ccf7a 16%,var(--surface));color:#4ccf7a}
+.notification-warning .notification-icon{background:color-mix(in srgb,var(--warning) 16%,var(--surface));color:var(--warning)}
+.notification-error .notification-icon{background:color-mix(in srgb,var(--error) 16%,var(--surface));color:var(--error)}
+.notification-icon svg{width:14px;height:14px}
+.notification-copy{flex:1;min-width:0}
+.notification-copy strong{display:block;font-size:12px;font-weight:600;color:var(--text)}
+.notification-copy p{margin-top:3px;font-size:11px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.notification-close{display:grid;place-items:center;width:24px;height:24px;flex-shrink:0;border-radius:6px;color:var(--dim)}
+.notification-close:hover{background:var(--hover);color:var(--text)}
+.notification-close svg{width:13px;height:13px}
+.notification-timer{position:absolute;left:0;bottom:0;height:2px;width:100%;background:var(--accent);transform-origin:left;animation:notification-timer var(--notification-duration,5000ms) linear forwards}
+.notification-success .notification-timer{background:#4ccf7a}
+.notification-warning .notification-timer{background:var(--warning)}
+.notification-error .notification-timer{background:var(--error)}
+@keyframes notification-in{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:none}}
+@keyframes notification-out{to{opacity:0;transform:translateX(18px)}}
+@keyframes notification-timer{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+
+/* User message actions (copy / edit) */
+.message-actions{display:flex;align-items:center;gap:4px;margin-top:6px;padding-left:34px}
+.message-action{display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border-radius:6px;font-size:10px;color:var(--dim)}
+.message-action:hover{background:var(--hover);color:var(--text)}
+.message-action svg{width:12px;height:12px}
+.message.editing .message-header{margin-bottom:6px}
+.message-edit{margin-top:2px;padding-left:34px}
+.message-edit-input{display:block;width:100%;min-height:74px;max-height:260px;resize:vertical;padding:11px 12px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));border-radius:10px;background:var(--bg);color:var(--text);font-size:13px;line-height:1.65}
+.message-edit-actions{display:flex;align-items:center;gap:8px;margin-top:8px}
+.message-edit-actions button{padding:7px 12px;border-radius:8px;font-size:11px;font-weight:550}
+.message-edit-actions .primary{background:var(--accent);color:var(--accent-ink)}
+.message-edit-actions .secondary{border:1px solid var(--line);color:var(--muted)}
+.message-edit-actions .secondary:hover{color:var(--text);border-color:var(--muted)}
+
+/* Resume / continue button after a stop */
+.resume-btn{display:flex;gap:6px;align-items:center;color:var(--accent);font-size:12px;font-weight:550;border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--accent-bg);padding:6px 10px;border-radius:7px;white-space:nowrap}
+.resume-btn:hover{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent)}
+.resume-btn svg{width:12px;height:12px}
+
+/* Web search test results */
+.search-test-results{display:grid;gap:8px;margin-top:10px}
+.search-test-results:empty{display:none}
+.search-test-results a{display:block;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);text-decoration:none;color:var(--text)}
+.search-test-results a:hover{border-color:var(--accent)}
+.search-test-results strong{display:block;font-size:12px;font-weight:600}
+.search-test-results small{display:block;margin-top:3px;font-size:10px;line-height:1.5;color:var(--muted)}
+
+@media(max-width:767px){
+  .capability-warning{flex-direction:column;align-items:stretch;padding:10px 12px}
+  .capability-warning-actions{justify-content:flex-end}
+  .slash-menu{position:fixed;left:12px;right:12px;bottom:96px;max-height:52dvh}
+  .slash-token{display:none}
+  .notifications{top:10px;left:10px;right:10px;width:auto}
+  .message-actions,.message-edit{padding-left:0}
+  .resume-btn{font-size:11px;padding:6px 9px}
+}
+@media(prefers-reduced-motion:reduce){
+  .notification,.notification.leaving{animation:none}
+  .notification-timer{animation:none;transform:none;opacity:.55}
+}

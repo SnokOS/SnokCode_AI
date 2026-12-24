@@ -52,7 +52,7 @@ export function providerEnvironment(profile, { adapter, dashboard = false, paren
   }
   if (p.transport === 'openai' && !adapter) throw new Error('Provider adapter is not running');
   env.ANTHROPIC_BASE_URL = adapter?.url || profile.baseUrl;
-  if (baseProvider === 'anthropic') env.ANTHROPIC_API_KEY = profile.key;
+  if (baseProvider === 'anthropic' && !adapter) env.ANTHROPIC_API_KEY = profile.key;
   else { env.ANTHROPIC_AUTH_TOKEN = adapter?.token || profile.key || baseProvider; env.ANTHROPIC_API_KEY = ''; }
   Object.assign(env, { ANTHROPIC_MODEL: profile.model, ANTHROPIC_DEFAULT_OPUS_MODEL: tierModel(profile, 'opus'), ANTHROPIC_DEFAULT_SONNET_MODEL: tierModel(profile, 'sonnet'), ANTHROPIC_DEFAULT_HAIKU_MODEL: tierModel(profile, 'haiku'), ANTHROPIC_SMALL_FAST_MODEL: tierModel(profile, 'haiku'), CLAUDE_CODE_SUBAGENT_MODEL: tierModel(profile, 'sonnet') });
   if (baseProvider !== 'anthropic') env.CLAUDE_CODE_ATTRIBUTION_HEADER = '0';

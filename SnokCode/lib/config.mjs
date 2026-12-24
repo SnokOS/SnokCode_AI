@@ -7,6 +7,8 @@ import { PROVIDERS } from './providers.mjs';
 const PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const PERMISSION_MODES = ['default', 'acceptEdits', 'bypassPermissions'];
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const SEARCH_ENGINES = ['auto', 'anthropic', 'openrouter', 'exa', 'duckduckgo', 'searxng'];
+export const DEFAULT_NOTIFICATION_DURATION_MS = 5000;
 
 export function writeJSON(path, value) {
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -206,11 +208,19 @@ export function validateBaseURL(value) {
 }
 export function publicPreferences(config = readConfig()) {
   const raw = config?.preferences && typeof config.preferences === 'object' && !Array.isArray(config.preferences) ? config.preferences : {};
+  const engine = String(raw.webSearchEngine || '').toLowerCase();
+  const duration = Number(raw.notificationDurationMs);
   return {
     ...raw,
     permissionMode: PERMISSION_MODES.includes(raw.permissionMode) ? raw.permissionMode : 'default',
     thinking: raw.thinking === true,
-    effort: EFFORT_LEVELS.includes(raw.effort) ? raw.effort : 'medium'
+    effort: EFFORT_LEVELS.includes(raw.effort) ? raw.effort : 'medium',
+    webSearchEngine: SEARCH_ENGINES.includes(engine) ? engine : 'auto',
+    searxngUrl: typeof raw.searxngUrl === 'string' ? raw.searxngUrl : '',
+    exaApiKey: '',
+    hasExaKey: typeof raw.exaApiKey === 'string' && raw.exaApiKey.length > 0,
+    notificationsEnabled: raw.notificationsEnabled !== false,
+    notificationDurationMs: Number.isSafeInteger(duration) && duration >= 1000 && duration <= 60000 ? duration : DEFAULT_NOTIFICATION_DURATION_MS
   };
 }
 export function savePreferences(patch = {}) {
@@ -229,6 +239,38 @@ export function savePreferences(patch = {}) {
     const effort = String(patch.effort).toLowerCase();
     if (!EFFORT_LEVELS.includes(effort)) throw new Error('Unsupported effort level');
     current.effort = effort;
+  }
+  if (patch.webSearchEngine !== undefined) {
+    const engine = String(patch.webSearchEngine).toLowerCase();
+    if (!SEARCH_ENGINES.includes(engine)) throw new Error('Unsupported web search engine');
+    current.webSearchEngine = engine;
+  }
+  if (patch.searxngUrl !== undefined) {
+    const raw = String(patch.searxngUrl ?? '').trim();
+    if (!raw) delete current.searxngUrl;
+    else {
+      let url;
+      try { url = new URL(raw); } catch { throw new Error('Enter a valid SearXNG URL'); }
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Use an HTTP(S) SearXNG URL without credentials, query, or fragment');
+      if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('Remote SearXNG endpoints require HTTPS');
+      current.searxngUrl = url.href.replace(/\/+$/, '');
+    }
+  }
+  if (patch.clearExaKey === true) delete current.exaApiKey;
+  if (patch.exaApiKey !== undefined) {
+    const key = String(patch.exaApiKey ?? '').trim();
+    if (key.length > 500 || /[\r\n\0]/.test(key)) throw new Error('Invalid Exa API key');
+    if (key) current.exaApiKey = key;
+    else delete current.exaApiKey;
+  }
+  if (patch.notificationsEnabled !== undefined) {
+    if (typeof patch.notificationsEnabled !== 'boolean') throw new Error('Notification preference must be true or false');
+    current.notificationsEnabled = patch.notificationsEnabled;
+  }
+  if (patch.notificationDurationMs !== undefined) {
+    const ms = Number(patch.notificationDurationMs);
+    if (!Number.isSafeInteger(ms) || ms < 1000 || ms > 60000) throw new Error('Notification duration must be between 1 and 60 seconds');
+    current.notificationDurationMs = ms;
   }
   config.preferences = current;
   mkdirSync(DATA, { recursive: true, mode: 0o700 });

@@ -4,6 +4,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { DATA } from './paths.mjs';
 import { writeJSON } from './config.mjs';
 import { nativeSessions } from './native-sessions.mjs';
+import { sessionTranscript } from './transcript.mjs';
 
 export const profileFingerprint = p => createHash('sha256').update(JSON.stringify({ provider:p.provider, ...(p.id && p.id !== p.provider ? { profileId:p.id } : {}), model:p.model, baseUrl:p.baseUrl, auth:p.auth, adapter:p.adapter||'builtin', toolFormat:p.toolFormat||'native', modelAliases:p.modelAliases||{} })).digest('hex');
 const baseProviderOf = profile => profile?.provider || profile?.id;
@@ -52,6 +53,34 @@ export class SessionStore {
     const session = this.get(id); if (!session) throw new Error('Session not found');
     if (typeof favorite !== 'boolean') throw new Error('Choose whether to favorite this session');
     session.favorite = favorite; this.save(session); return session;
+  }
+  // Rewrite an earlier user message and drop everything after it so the turn can be re-run.
+  editUserMessage(id, userIndex, text) {
+    const session = this.get(id); if (!session) throw new Error('Session not found');
+    if (['running','queued','awaiting_approval'].includes(session.status)) throw new Error('Stop this session before editing its messages');
+    const index = Number(userIndex);
+    if (!Number.isSafeInteger(index) || index < 0) throw new Error('Invalid message index');
+    const value = String(text ?? '').trim();
+    if (!value || value.length > 100000) throw new Error('Enter a message under 100,000 characters');
+    const messages = Array.isArray(session.messages) ? session.messages : [];
+    const targets = messages.flatMap((message, position) => message.role === 'user' ? [position] : []);
+    if (index >= targets.length) throw new Error('Message not found');
+    const target = targets[index];
+    const oldText = typeof messages[target].content === 'string' ? messages[target].content : '';
+    messages[target] = { ...messages[target], content: value };
+    session.messages = messages.slice(0, target + 1);
+    const transcript = sessionTranscript(session);
+    const userEvents = transcript.flatMap((event, position) => event.type === 'message' && event.role === 'user' ? [position] : []);
+    if (userEvents[index] !== undefined) {
+      const eventIndex = userEvents[index];
+      transcript[eventIndex] = { ...transcript[eventIndex], text: value };
+      session.transcript = transcript.slice(0, eventIndex + 1);
+    } else session.transcript = transcript;
+    session.sdkSessionId = null;
+    if (session.messages.length > 1) session.handoff = true; else delete session.handoff;
+    session.status = 'idle'; session.error = null; session.usage = null; session.costUSD = null; session.durationMs = 0;
+    if (session.title === 'Untitled session' || session.title === oldText.slice(0, 64)) session.title = value.slice(0, 64);
+    this.save(session); return session;
   }
   setParent(id, parentId) {
     const session = this.get(id); if (!session) throw new Error('Session not found');

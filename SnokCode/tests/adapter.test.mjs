@@ -10,9 +10,15 @@ test('preserves system prompt, model, text, tool schemas, choices and tool resul
 });
 test('rejects unsupported content, tools and roles and maps thinking effort for providers',()=>{
   assert.throws(()=>translateRequest({...input,messages:[{role:'user',content:[{type:'document'}]}]},'m'),/Unsupported/);
-  assert.throws(()=>translateRequest({...input,tools:[{type:'web_search_20250305'}]},'m'),/Server tool/);
+  assert.throws(()=>translateRequest({...input,tools:[{type:'code_execution_20250522'}]},'m'),/Server tool/);
   assert.throws(()=>translateRequest({...input,messages:[{role:'invalid',content:'x'}]},'m'),/role/);
   assert.equal(translateRequest({...input,messages:[{role:'system',content:'Keep runtime reminder'}]},'m').messages[1].content,'Keep runtime reminder');
+  const searchable=translateRequest({...input,tools:[{type:'web_search_20250305'}]},'m');
+  assert.equal(searchable.tools,undefined);
+  const openrouter=translateRequest({...input,tools:[{type:'web_search_20250305'}]},'m',{provider:'openrouter',webSearch:'openrouter'});
+  assert.deepEqual(openrouter.tools,[{type:'openrouter:web_search'}]);
+  const openai=translateRequest({...input,tools:[{type:'web_search_20250305'}]},'m',{provider:'openai',webSearch:'openai-responses'});
+  assert.deepEqual(openai.tools,[{type:'web_search'}]);
   const enabled={...input,thinking:{type:'enabled'},output_config:{effort:'high'}};
   assert.equal(translateRequest(enabled,'m',{provider:'openai'}).reasoning_effort,'high');
   assert.equal(translateRequest(enabled,'m',{provider:'openai'}).reasoning,undefined);
@@ -93,4 +99,32 @@ test('adapter reports the sanitized upstream error immediately',async t=>{
 test('adapter preserves a plain-text upstream error body',async t=>{
   let reported;const app=await startAdapter({baseUrl:'http://example.test/v1',model:'m'},{fetchImpl:async()=>new Response('model context length exceeded',{status:413}),onError:value=>{reported=value;}});t.after(()=>app.close());
   await fetch(`${app.url}/v1/messages`,{method:'POST',headers:{Authorization:`Bearer ${app.token}`,'Content-Type':'application/json'},body:JSON.stringify(input)});assert.match(reported,/HTTP 413.*context length exceeded/);
+});
+test('adapter injects free search context when provider has no native web search',async t=>{
+  const seen=[];
+  const html='<div class="result__body"><a class="result__a" href="https://example.com/a">Example A</a><a class="result__snippet">Snippet A</a></div>';
+  const fetchImpl=async(url,options={})=>{
+    seen.push({url:String(url),body:options.body?JSON.parse(options.body):null});
+    if(String(url).includes('duckduckgo.com'))return new Response(html,{status:200,headers:{'content-type':'text/html'}});
+    return new Response(JSON.stringify({id:'r',choices:[{message:{content:'Answer'},finish_reason:'stop'}]}),{status:200,headers:{'content-type':'application/json'}});
+  };
+  const app=await startAdapter({baseUrl:'http://example.test/v1',model:'m',key:'k'},{fetchImpl,search:{engine:'duckduckgo'}});t.after(()=>app.close());
+  const headers={Authorization:`Bearer ${app.token}`,'Content-Type':'application/json'};
+  const res=await fetch(`${app.url}/v1/messages`,{method:'POST',headers,body:JSON.stringify({...input,tools:[{type:'web_search_20250305'}],messages:[{role:'user',content:'latest news'}]})});
+  assert.equal(res.status,200);
+  const upstream=seen.find(x=>x.url.includes('/chat/completions'));
+  assert.equal(upstream.body.tools,undefined);
+  assert.match(JSON.stringify(upstream.body.messages),/Web search results/);
+  assert.match(JSON.stringify(upstream.body.messages),/Example A/);
+  const disabled=await startAdapter({baseUrl:'http://example.test/v1',model:'m',key:'k'},{fetchImpl,search:{engine:'duckduckgo'},webSearch:false});t.after(()=>disabled.close());
+  seen.length=0;
+  const skipped=await fetch(`${disabled.url}/v1/messages`,{method:'POST',headers:{Authorization:`Bearer ${disabled.token}`,'Content-Type':'application/json'},body:JSON.stringify({...input,tools:[{type:'web_search_20250305'}],messages:[{role:'user',content:'latest news'}]})});
+  assert.equal(skipped.status,200);
+  assert.equal(seen.length,1);
+  assert.equal(seen[0].body.tools,undefined);
+  assert.doesNotMatch(JSON.stringify(seen[0].body.messages),/Web search results/);
+  const unsupported=await startAdapter({baseUrl:'http://example.test/v1',model:'m',key:'k'},{fetchImpl,search:{engine:'anthropic'}});t.after(()=>unsupported.close());
+  const failed=await fetch(`${unsupported.url}/v1/messages`,{method:'POST',headers:{Authorization:`Bearer ${unsupported.token}`,'Content-Type':'application/json'},body:JSON.stringify({...input,tools:[{type:'web_search_20250305'}]})});
+  assert.equal(failed.status,400);
+  assert.match((await failed.json()).error.message,/Server tool web_search_20250305 is unsupported by this provider/);
 });

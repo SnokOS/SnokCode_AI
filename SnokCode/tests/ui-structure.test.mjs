@@ -35,6 +35,13 @@ test('composer exposes deep thinking and effort controls, and Turbo replaces Unr
   assert.match(css,/@keyframes turn-orb/);assert.match(css,/prefers-reduced-motion/);
   assert.match(css,/\.thinking-step\.streaming/);
 });
+test('composer exposes slash commands, web-search warning, resume, notifications and message actions',()=>{
+  for(const id of ['capability-warning','capability-warning-text','capability-warning-continue','capability-warning-stop','slash-menu','resume','notifications','notifications-card','notifications-enabled','notification-duration','notifications-test','web-search-card','search-engine','searxng-url','exa-key','save-search','test-search','search-results'])assert.ok(html.includes(`id="${id}"`),id);
+  assert.match(js,/SLASH_COMMANDS/);assert.match(js,/web_search_warning/);assert.match(js,/startEditUserMessage/);assert.match(js,/resumeRun/);
+  assert.match(js,/skipUserMessage:true/);assert.match(js,/message-actions/);
+  assert.match(css,/\.capability-warning\{/);assert.match(css,/\.slash-menu\{/);assert.match(css,/\.notifications\{/);assert.match(css,/@keyframes notification-timer/);assert.match(css,/\.message-actions\{/);assert.match(css,/\.resume-btn\{/);
+  assert.match(icons,/bell:/);
+});
 test('the root of the project holds only the launchers and the markdown files; everything else is in SnokCode', () => {
   const root = new URL('../../', import.meta.url);
   const entries = readdirSyncSafe(root).filter(n => !n.startsWith('.'));

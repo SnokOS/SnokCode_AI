@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readBody, json, sseData } from './http.mjs';
 import { translateRequest, translateResponse, normalizeEffort } from './adapter.mjs';
+import { prepareWebSearchRequest } from './web-search.mjs';
 
 function responsesEffort(effort) {
   return effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
@@ -38,8 +39,8 @@ function responseContent(content, role) {
   });
 }
 
-export function toResponsesRequest(body, model) {
-  const chat = translateRequest(body, model);
+export function toResponsesRequest(body, model, options = {}) {
+  const chat = translateRequest(body, model, options);
   const input = [];
   for (const message of chat.messages) {
     if (message.role === 'tool') {
@@ -53,7 +54,11 @@ export function toResponsesRequest(body, model) {
   if (chat.max_tokens) request.max_output_tokens = chat.max_tokens;
   if (chat.temperature !== undefined) request.temperature = chat.temperature;
   if (chat.top_p !== undefined) request.top_p = chat.top_p;
-  if (chat.tools) request.tools = chat.tools.map(tool => ({ type: 'function', name: tool.function.name, description: tool.function.description, parameters: tool.function.parameters }));
+  if (chat.tools) request.tools = chat.tools.map(tool => {
+    if (tool.type === 'web_search' || tool.type === 'web_search_preview') return { type: 'web_search' };
+    if (tool.type === 'openrouter:web_search') return { type: 'openrouter:web_search' };
+    return { type: 'function', name: tool.function.name, description: tool.function.description, parameters: tool.function.parameters };
+  });
   if (chat.tool_choice !== undefined) request.tool_choice = typeof chat.tool_choice === 'object' ? { type: 'function', name: chat.tool_choice.function.name } : chat.tool_choice;
   if (chat.parallel_tool_calls !== undefined) request.parallel_tool_calls = chat.parallel_tool_calls;
   const thinkingType = typeof body.thinking === 'string' ? body.thinking : body.thinking?.type;
@@ -151,7 +156,7 @@ async function upstreamError(response, key) {
   return `Responses API returned HTTP ${response.status}${detail?`: ${String(detail).slice(0,500)}`:''}`;
 }
 
-export async function startResponsesAdapter(profile, { fetchImpl = fetch, onError = () => {} } = {}) {
+export async function startResponsesAdapter(profile, { fetchImpl = fetch, onError = () => {}, search, webSearch } = {}) {
   const token = randomBytes(32).toString('hex');
   const sessionId = `session-${randomUUID()}`;
   const controllers = new Set();
@@ -169,7 +174,14 @@ export async function startResponsesAdapter(profile, { fetchImpl = fetch, onErro
         res.setHeader('X-Portable-AI-Token-Count', 'estimate');
         return json(res, 200, { input_tokens: count, estimated: true });
       }
-      const request=toResponsesRequest(body, profile.model);if(body.stream)request.stream=true;
+      const prepared = await prepareWebSearchRequest(body, profile, { search, fetchImpl, disabled: webSearch === false });
+      if (prepared.error) {
+        let message = prepared.error;
+        if (profile.key) message = message.split(profile.key).join('[REDACTED]');
+        if (!controller.signal.aborted) onError(message);
+        return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message } });
+      }
+      const request=toResponsesRequest(prepared.body, profile.model, { provider: profile.provider || profile.id, baseUrl: profile.baseUrl, webSearch: prepared.native || 'fallback' });if(body.stream)request.stream=true;
       const upstream = await fetchImpl(`${profile.baseUrl.replace(/\/+$/,'')}/responses`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': 'opencode/1.18.20', 'x-session-id': sessionId, ...(profile.key ? { Authorization: `Bearer ${profile.key}` } : {}) },

@@ -27,6 +27,7 @@ import { basename } from 'node:path';
 import { sessionTranscript } from '../lib/transcript.mjs';
 import { pickWorkspace } from '../lib/workspace-picker.mjs';
 import { removeAttachments, resolveAttachments, saveAttachments } from '../lib/attachments.mjs';
+import { searchWeb, searchSettings } from '../lib/web-search.mjs';
 
 export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||3000),store=new SessionStore(),manager,token=randomBytes(32).toString('hex'),workspacePicker=pickWorkspace,connectionTester=testConnection,hf=huggingFace,modelFiles=modelFilesModule,autoFree=freeModule,hardware=detectHardware,sites=siteModule,terminal=openTerminal,updates=updateModule,downloads=new DownloadManager({headersFor:u=>{try{return new URL(u).hostname==='huggingface.co'&&process.env.HF_TOKEN?{Authorization:`Bearer ${process.env.HF_TOKEN}`}:{};}catch{return {};}}})}={}) {
   store.recover(); manager ||= new AgentManager(store);
@@ -109,6 +110,12 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
         if(profile.auth==='login')throw new Error('Account login is tested in the Snok Code AI terminal. Choose API key authentication for the dashboard.');
         return json(res,200,await connectionTester(profile));
       }
+      if(url.pathname==='/api/search/test'&&req.method==='POST'){
+        const settings=searchSettings(readConfig());
+        const engine=['anthropic','openrouter'].includes(settings.engine)?'auto':settings.engine;
+        const query=String(body.query||'Snok Code AI').trim().slice(0,200)||'Snok Code AI';
+        return json(res,200,await searchWeb(query,{...settings,engine}));
+      }
       if(url.pathname==='/api/workspace/pick'&&req.method==='POST'){
         const workspace=await workspacePicker(body.initial||ROOT);return json(res,200,{workspace,cancelled:!workspace});
       }
@@ -126,7 +133,7 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
         const projectless=body.projectless===true;if(projectless)mkdirSync(CHAT_WORKSPACE,{recursive:true,mode:0o700});
         return json(res,201,store.createConversation({workspace:projectless?CHAT_WORKSPACE:body.workspace,profile,trusted:body.trusted===true,projectless,title:body.title}));
       }
-      const match=url.pathname.match(/^\/api\/sessions\/([a-f0-9-]+)(?:\/(run|approve|cancel|events|attachments|model|rename|favorite|parent))?$/);
+      const match=url.pathname.match(/^\/api\/sessions\/([a-f0-9-]+)(?:\/(run|approve|cancel|events|attachments|model|rename|favorite|parent|edit-message|warning))?$/);
       if(match){
         const [,id,action]=match;
         if(!store.get(id))return json(res,404,{error:'Session not found'});
@@ -145,6 +152,12 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
         if(action==='parent'&&req.method==='POST'){const session=store.setParent(id,body.parentId??null);return json(res,200,{...session,transcript:sessionTranscript(session)});}
         if(action==='attachments'&&req.method==='POST')return json(res,201,{attachments:saveAttachments(id,body.files)});
         if(action==='approve'&&req.method==='POST'){manager.approve(id,body.requestId,body.approved===true,body.answers);return json(res,200,{ok:true});}
+        if(action==='warning'&&req.method==='POST'){manager.approveWarning(id,body.requestId,body.decision);return json(res,200,{ok:true});}
+        if(action==='edit-message'&&req.method==='POST'){
+          if(manager.runs.has(id))throw new Error('Stop this session before editing its messages');
+          const session=store.editUserMessage(id,body.userIndex,body.text);
+          return json(res,200,{...session,transcript:sessionTranscript(session)});
+        }
         if(action==='cancel'&&req.method==='POST'){await manager.cancel(id);return json(res,200,{ok:true});}
         if((action==='run'&&req.method==='POST')||(action==='events'&&req.method==='GET')){
           if(maintenance)throw new Error('Runtime maintenance is in progress');
@@ -155,7 +168,7 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
           else{active=manager.runs.get(id);if(!active)return json(res,409,{error:'No active turn to reconnect'});active.listeners.add(listener);}
           res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive','Cache-Control':'no-store'});
           send=e=>res.write(`data: ${JSON.stringify(e)}\n\n`);queue.forEach(send);
-          if(action==='events')for(const e of store.get(id).events)if(e.type==='approval'&&active.approvals.has(e.requestId))send(e);
+          if(action==='events')for(const e of store.get(id).events)if((e.type==='approval'&&active.approvals.has(e.requestId))||(e.type==='web_search_warning'&&active.warnings.has(e.requestId)))send(e);
           const heartbeat=setInterval(()=>res.write(': keepalive\n\n'),15000);
           res.on('close',()=>{clearInterval(heartbeat);active.listeners.delete(listener);});
           active.promise.finally(()=>{clearInterval(heartbeat);res.end();});return;

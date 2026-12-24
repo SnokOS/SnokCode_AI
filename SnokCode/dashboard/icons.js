@@ -15,6 +15,7 @@ const paths={
  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>',
  brain:'<path d="M9.5 4.5A3 3 0 0 0 6.5 7.5a2.8 2.8 0 0 0-1.5 5 2.8 2.8 0 0 0 2 4.5A2.8 2.8 0 0 0 9.5 20V4.5Zm5 0a3 3 0 0 1 3 3 2.8 2.8 0 0 1 1.5 5 2.8 2.8 0 0 1-2 4.5 2.8 2.8 0 0 1-2.5 3V4.5Z"/><path d="M9.5 9.5c1 .2 1.5 .8 1.8 1.8M14.5 9.5c-1 .2-1.5 .8-1.8 1.8M9.5 15c1-.2 1.5-.8 1.8-1.8M14.5 15c-1-.2-1.5-.8-1.8-1.8"/>',
  gauge:'<path d="M4 15a8 8 0 1 1 16 0"/><path d="m12 15 4-5"/><circle cx="12" cy="15" r="1.5"/>',
+ bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/>',
  zap:'<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>'
 };
 export const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.circle}</svg>`;

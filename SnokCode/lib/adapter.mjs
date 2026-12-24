@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readBody, json, sseData } from './http.mjs';
+import { prepareWebSearchRequest, isWebSearchServerTool } from './web-search.mjs';
 
 function textContent(content) {
   if (typeof content === 'string') return content;
@@ -98,7 +99,7 @@ function upstreamSignal(controller) {
   if (!Number.isFinite(ms) || ms <= 0) return controller.signal;
   return AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]);
 }
-export function translateRequest(body, model, {toolMetadata, provider, baseUrl}={}) {
+export function translateRequest(body, model, {toolMetadata, provider, baseUrl, webSearch='fallback'}={}) {
   if (!Array.isArray(body.messages)) throw new Error('messages must be an array');
   const messages = [];
   if (body.system) messages.push({ role: 'system', content: textContent(body.system) });
@@ -132,10 +133,19 @@ export function translateRequest(body, model, {toolMetadata, provider, baseUrl}=
   if (body.temperature !== undefined) request.temperature = body.temperature;
   if (body.top_p !== undefined) request.top_p = body.top_p;
   if (body.stop_sequences?.length) request.stop = body.stop_sequences;
-  if (body.tools?.length) request.tools = body.tools.map(t => {
-    if (t.type && t.type !== 'custom') throw new Error(`Server tool ${t.type} is unsupported by this provider`);
-    return { type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } };
-  });
+  if (body.tools?.length) {
+    const kind = providerKind(provider, baseUrl);
+    const tools = body.tools.flatMap(t => {
+      if (isWebSearchServerTool(t)) {
+        if (webSearch === 'openrouter' && kind === 'openrouter') return [{ type: 'openrouter:web_search' }];
+        if (webSearch === 'openai-responses' && kind === 'openai') return [{ type: 'web_search' }];
+        return [];
+      }
+      if (t.type && t.type !== 'custom') throw new Error(`Server tool ${t.type} is unsupported by this provider`);
+      return [{ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }];
+    });
+    if (tools.length) request.tools = tools;
+  }
   if (body.tool_choice) {
     const c = body.tool_choice;
     request.tool_choice = c.type === 'tool' ? { type: 'function', function: { name: c.name } } : c.type === 'any' ? 'required' : c.type;
@@ -215,7 +225,7 @@ async function upstreamError(response, label, key) {
   return `${label} returned HTTP ${response.status}${detail?`: ${String(detail).slice(0,500)}`:''}`;
 }
 
-export async function startAdapter(profile, { fetchImpl = fetch, onError = () => {} } = {}) {
+export async function startAdapter(profile, { fetchImpl = fetch, onError = () => {}, search, webSearch } = {}) {
   const token = randomBytes(32).toString('hex'); const controllers = new Set(),toolMetadata=new Map();
   const server = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${token}` && req.headers['x-api-key'] !== token) return json(res, 401, { error: { type: 'authentication_error', message: 'Invalid local adapter token' } });
@@ -232,8 +242,15 @@ export async function startAdapter(profile, { fetchImpl = fetch, onError = () =>
         res.setHeader('X-Portable-AI-Token-Count', 'estimate');
         return json(res, 200, { input_tokens: count, estimated: true });
       }
+      const prepared = await prepareWebSearchRequest(body, profile, { search, fetchImpl, disabled: webSearch === false });
+      if (prepared.error) {
+        let message = prepared.error;
+        if (profile.key) message = message.split(profile.key).join('[REDACTED]');
+        if (!controller.signal.aborted) onError(message);
+        return json(res, 400, { type: 'error', error: { type: 'invalid_request_error', message } });
+      }
       const remember=(id,metadata)=>{if(id&&metadata)toolMetadata.set(id,metadata);};
-      const request = translateRequest(body, profile.model,{toolMetadata,provider:profile.provider||profile.id,baseUrl:profile.baseUrl});
+      const request = translateRequest(prepared.body, profile.model,{toolMetadata,provider:profile.provider||profile.id,baseUrl:profile.baseUrl,webSearch:prepared.native||'fallback'});
       const upstream = await fetchImpl(`${profile.baseUrl.replace(/\/+$/,'')}/chat/completions`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...(profile.key ? { Authorization: `Bearer ${profile.key}` } : {}) }, body: JSON.stringify(request), redirect: 'error', signal: upstreamSignal(controller)
       });

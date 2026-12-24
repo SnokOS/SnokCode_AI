@@ -32,16 +32,31 @@ test('every provider preset is well formed and safe configuration round trips',(
   assert.equal(activateProfile('openrouter').active,'openrouter');assert.throws(()=>activateProfile('gemini'),/Configure/);saveProfile(profile);
 });
 test('permission, thinking and effort preferences persist across restarts',()=>{
+  const defaults={webSearchEngine:'auto',searxngUrl:'',exaApiKey:'',hasExaKey:false,notificationsEnabled:true,notificationDurationMs:5000};
   const saved=savePreferences({permissionMode:'bypassPermissions',thinking:true,effort:'high'});
-  assert.deepEqual(saved.preferences,{permissionMode:'bypassPermissions',thinking:true,effort:'high'});
-  assert.deepEqual(publicPreferences(),{permissionMode:'bypassPermissions',thinking:true,effort:'high'});
+  assert.deepEqual(saved.preferences,{permissionMode:'bypassPermissions',thinking:true,effort:'high',...defaults});
+  assert.deepEqual(publicPreferences(),{permissionMode:'bypassPermissions',thinking:true,effort:'high',...defaults});
   assert.equal(readConfig().preferences.effort,'high');
   assert.equal(publicConfig().preferences.permissionMode,'bypassPermissions');
   assert.throws(()=>savePreferences({permissionMode:'auto'}),/permission/);
   assert.throws(()=>savePreferences({thinking:'yes'}),/Thinking/);
   assert.throws(()=>savePreferences({effort:'extreme'}),/effort/);
-  savePreferences({permissionMode:'default',thinking:false,effort:'medium'});
-  assert.deepEqual(publicPreferences(),{permissionMode:'default',thinking:false,effort:'medium'});
+  assert.throws(()=>savePreferences({webSearchEngine:'bing'}),/search engine/);
+  assert.throws(()=>savePreferences({searxngUrl:'http://remote.example'}),/HTTPS/);
+  assert.throws(()=>savePreferences({searxngUrl:'ftp://searx.be'}),/HTTP/);
+  assert.throws(()=>savePreferences({notificationsEnabled:'yes'}),/Notification/);
+  assert.throws(()=>savePreferences({notificationDurationMs:200}),/duration/);
+  assert.throws(()=>savePreferences({notificationDurationMs:90000}),/duration/);
+  const updated=savePreferences({webSearchEngine:'searxng',searxngUrl:'https://searx.be/',exaApiKey:'exa-secret',notificationsEnabled:false,notificationDurationMs:8000});
+  assert.equal(updated.preferences.webSearchEngine,'searxng');
+  assert.equal(updated.preferences.searxngUrl,'https://searx.be');
+  assert.equal(updated.preferences.exaApiKey,'');
+  assert.equal(updated.preferences.hasExaKey,true);
+  assert.equal(updated.preferences.notificationsEnabled,false);
+  assert.equal(updated.preferences.notificationDurationMs,8000);
+  assert.equal(readConfig().preferences.exaApiKey,'exa-secret');
+  savePreferences({permissionMode:'default',thinking:false,effort:'medium',webSearchEngine:'auto',searxngUrl:'',clearExaKey:true,notificationsEnabled:true,notificationDurationMs:5000});
+  assert.deepEqual(publicPreferences(),{permissionMode:'default',thinking:false,effort:'medium',...defaults});
 });
 test('legacy config parsing handles CRLF and keeps equal signs',()=>{
   const env=parseLegacy('# c\r\nAI_PROVIDER=openai\r\nOPENAI_BASE_URL=https://openrouter.ai/api/v1\r\nOPENAI_API_KEY=abc=def\r\nOPENAI_MODEL=model-a\r\n');
@@ -102,7 +117,7 @@ test('dashboard blocks unauthenticated, cross-origin and rebinding requests',asy
   const rebinding=await new Promise((resolve,reject)=>{const req=request(`${app.origin}/api/config`,{headers:{'X-Portable-Token':app.token,Host:'evil.example'}},res=>{res.resume();resolve(res.statusCode);});req.on('error',reject);req.end();});assert.equal(rebinding,403);
   const response=await fetch(`${app.origin}/api/config`,{headers:{'X-Portable-Token':app.token}});assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/test-secret-not-real/);
   const prefsPost=await fetch(`${app.origin}/api/preferences`,{method:'POST',headers:{'X-Portable-Token':app.token,'Content-Type':'application/json'},body:JSON.stringify({permissionMode:'bypassPermissions',thinking:true,effort:'high'})});
-  assert.equal(prefsPost.status,200);assert.deepEqual((await prefsPost.json()).preferences,{permissionMode:'bypassPermissions',thinking:true,effort:'high'});
+  assert.equal(prefsPost.status,200);assert.deepEqual((await prefsPost.json()).preferences,{permissionMode:'bypassPermissions',thinking:true,effort:'high',webSearchEngine:'auto',searxngUrl:'',exaApiKey:'',hasExaKey:false,notificationsEnabled:true,notificationDurationMs:5000});
   const boot=await (await fetch(`${app.origin}/api/bootstrap`,{headers:{'X-Portable-Token':app.token}})).json();
   assert.equal(boot.config.preferences.permissionMode,'bypassPermissions');assert.equal(boot.config.preferences.thinking,true);assert.equal(boot.config.preferences.effort,'high');
   savePreferences({permissionMode:'default',thinking:false,effort:'medium'});
@@ -245,4 +260,120 @@ test('legacy transcript migration never fabricates ordering when event boundarie
   const migrated=sessionTranscript({messages:[{role:'user',content:'old question'},{role:'assistant',content:'old answer'}],events:[{type:'tool',id:'old-tool',name:'Read'},{type:'tool_result',id:'old-tool',output:'x'}]});
   assert.deepEqual(migrated.map(e=>e.type),['message','message','history_note','tool','tool_result']);
   assert.match(migrated[2].text,/positions were not recorded/);
+});
+test('editing a user message truncates later turns and resets the native session',()=>{
+  saveProfile(profile);const p=readConfig().profiles.custom;
+  const store=new SessionStore(join(temp,'edit-sessions'));
+  const s=store.create({workspace:temp,profile:p,trusted:true});
+  s.messages=[{role:'user',content:'first'},{role:'assistant',content:'reply one'},{role:'user',content:'second'},{role:'assistant',content:'reply two'}];
+  s.events=[{type:'message',role:'user',text:'first'},{type:'message',role:'assistant',text:'reply one'},{type:'message',role:'user',text:'second'},{type:'message',role:'assistant',text:'reply two'}];
+  s.sdkSessionId='sdk-old';s.status='completed';s.error='old';s.durationMs=123;s.title='first';
+  store.save(s);
+  const updated=store.editUserMessage(s.id,0,'first edited');
+  assert.equal(updated.messages.length,1);
+  assert.equal(updated.messages[0].content,'first edited');
+  assert.equal(updated.sdkSessionId,null);
+  assert.equal(updated.status,'idle');
+  assert.equal(updated.error,null);
+  assert.equal(updated.durationMs,0);
+  assert.equal(updated.title,'first edited');
+  assert.deepEqual(updated.transcript.map(e=>e.text),['first edited']);
+  assert.throws(()=>store.editUserMessage(s.id,1,'nope'),/Message not found/);
+  const running=store.get(s.id);running.status='running';store.save(running);
+  assert.throws(()=>store.editUserMessage(s.id,0,'x'),/Stop this session/);
+  const idle=store.get(s.id);idle.status='idle';store.save(idle);
+  assert.throws(()=>store.editUserMessage(s.id,0,'   '),/Enter a message/);
+  assert.throws(()=>store.editUserMessage(s.id,-1,'x'),/Invalid message index/);
+});
+test('web search failures warn, then continue without search or stop cleanly',async()=>{
+  saveProfile({...profile,provider:'lmstudio',baseUrl:PROVIDERS.lmstudio.baseUrl});const p=readConfig().profiles.lmstudio;
+  const store=new SessionStore(join(temp,'warning-sessions'));
+  const queries=[];
+  const sdkLoader=async()=>({query:({options})=>{
+    queries.push(options);
+    const q=(async function*(){
+      yield {type:'system',subtype:'init',session_id:'sdk-warning'};
+      if(queries.length===1){yield {type:'result',is_error:true,errors:['Server tool web_search_20250305 is unsupported by this provider']};return;}
+      yield {type:'assistant',message:{id:'a1',content:[{type:'text',text:'Done without search.'}]}};
+      yield {type:'result',session_id:'sdk-warning',is_error:false};
+    })();
+    q.close=()=>{};return q;
+  }});
+  const manager=new AgentManager(store,{executable:()=>'/fake/claude',sdkLoader});
+  const continued=store.create({workspace:temp,profile:p,trusted:true});const events=[];
+  const run=await manager.start(continued.id,'search the web',{},event=>{
+    events.push(event);
+    if(event.type==='web_search_warning')setImmediate(()=>manager.approveWarning(continued.id,event.requestId,'continue'));
+  });
+  await run.promise;
+  assert.equal(queries.length,2);
+  assert.equal(queries[0].disallowedTools,undefined);
+  assert.deepEqual(queries[1].disallowedTools,['WebSearch']);
+  assert.ok(events.some(event=>event.type==='web_search_warning'));
+  assert.equal(store.get(continued.id).status,'completed');
+  assert.equal(manager.runs.size,0);
+
+  queries.length=0;
+  const stopped=store.create({workspace:temp,profile:p,trusted:true});
+  const stopRun=await manager.start(stopped.id,'search again',{},event=>{
+    if(event.type==='web_search_warning')setImmediate(()=>manager.approveWarning(stopped.id,event.requestId,'stop'));
+  });
+  await stopRun.promise;
+  assert.equal(queries.length,1);
+  assert.equal(store.get(stopped.id).status,'cancelled');
+  assert.equal(manager.runs.size,0);
+});
+test('resuming a stopped turn skips duplicating the user message',async()=>{
+  saveProfile({...profile,provider:'lmstudio',baseUrl:PROVIDERS.lmstudio.baseUrl});const p=readConfig().profiles.lmstudio;
+  const store=new SessionStore(join(temp,'resume-sessions'));const s=store.create({workspace:temp,profile:p,trusted:true});
+  const prompts=[];
+  const manager=new AgentManager(store,{executable:()=>'/fake/claude',sdkLoader:async()=>({query:({prompt})=>{
+    prompts.push(prompt);const q=(async function*(){yield {type:'result',session_id:'sdk-resume',is_error:false};})();q.close=()=>{};return q;
+  }})});
+  const firstEvents=[];
+  await(await manager.start(s.id,'first request',{},event=>firstEvents.push(event))).promise;
+  const before=store.get(s.id);
+  assert.equal(before.messages.filter(m=>m.role==='user').length,1);
+  assert.equal(firstEvents.filter(e=>e.type==='message'&&e.role==='user').length,1);
+  const secondEvents=[];
+  await(await manager.start(s.id,'Continue from where you stopped.',{skipUserMessage:true},event=>secondEvents.push(event))).promise;
+  const after=store.get(s.id);
+  assert.equal(after.messages.filter(m=>m.role==='user').length,1);
+  assert.equal(secondEvents.filter(e=>e.type==='message'&&e.role==='user').length,0);
+  assert.equal(prompts[1],'Continue from where you stopped.');
+  assert.equal(after.title,'first request');
+});
+test('resuming an interrupted turn without an SDK session carries the conversation history',async()=>{
+  saveProfile({...profile,provider:'lmstudio',baseUrl:PROVIDERS.lmstudio.baseUrl});const p=readConfig().profiles.lmstudio;
+  const store=new SessionStore(join(temp,'resume-handoff-sessions'));const s=store.create({workspace:temp,profile:p,trusted:true});
+  const prompts=[];
+  const manager=new AgentManager(store,{executable:()=>'/fake/claude',sdkLoader:async()=>({query:({prompt})=>{
+    prompts.push(prompt);const q=(async function*(){yield {type:'result',is_error:false};})();q.close=()=>{};return q;
+  }})});
+  await(await manager.start(s.id,'original task')).promise;
+  await(await manager.start(s.id,'Continue from where you stopped.',{skipUserMessage:true,resume:true})).promise;
+  assert.match(prompts[1],/original task/);
+  assert.match(prompts[1],/Continue from where you stopped/);
+});
+test('dashboard exposes edit-message, warning and free search test routes',async t=>{
+  saveProfile(profile);const p=readConfig().profiles.custom;
+  const store=new SessionStore(join(temp,'route-sessions'));
+  const s=store.create({workspace:temp,profile:p,trusted:true});
+  s.messages=[{role:'user',content:'old question'},{role:'assistant',content:'old answer'}];store.save(s);
+  const warnings=[];
+  const manager={runs:new Map(),approveWarning:(id,requestId,decision)=>warnings.push({id,requestId,decision}),close:async()=>{}};
+  const app=await startDashboard({port:0,store,manager,workspacePicker:async()=>temp});t.after(()=>app.close());
+  const headers={'X-Portable-Token':app.token,'Content-Type':'application/json'};
+  const warning=await fetch(`${app.origin}/api/sessions/${s.id}/warning`,{method:'POST',headers,body:JSON.stringify({requestId:'w1',decision:'continue'})});
+  assert.equal(warning.status,200);assert.deepEqual(warnings,[{id:s.id,requestId:'w1',decision:'continue'}]);
+  const edited=await fetch(`${app.origin}/api/sessions/${s.id}/edit-message`,{method:'POST',headers,body:JSON.stringify({userIndex:0,text:'new question'})});
+  assert.equal(edited.status,200);const editedBody=await edited.json();assert.equal(editedBody.messages[0].content,'new question');assert.equal(editedBody.messages.length,1);assert.equal(editedBody.transcript[0].text,'new question');
+  const html='<div class="result__body"><a class="result__a" href="https://example.com/a">Example A</a><a class="result__snippet">Snippet A</a></div>';
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>String(url).includes('duckduckgo.com')?new Response(html,{status:200}):originalFetch(url,options);
+  savePreferences({webSearchEngine:'duckduckgo'});
+  try{
+    const searched=await originalFetch(`${app.origin}/api/search/test`,{method:'POST',headers,body:JSON.stringify({query:'snok code'})});
+    assert.equal(searched.status,200);const result=await searched.json();assert.equal(result.engine,'duckduckgo');assert.equal(result.results[0].title,'Example A');
+  }finally{globalThis.fetch=originalFetch;savePreferences({webSearchEngine:'auto'});}
 });
