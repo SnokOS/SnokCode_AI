@@ -86,6 +86,7 @@ Everything stays inside the project folder:
 - **Queued messages while the agent works** — type a follow-up while a turn is running and it waits in a compact **Queued Messages** panel above the composer. Each item has **Send now**, **Edit**, and **Delete** actions, and the queue sends automatically when the agent finishes.
 - **Notification sounds for every state** — short musical cues synthesized locally for start, success, failure, stop, interruption, timeout, approval, question, warning, and info. Control sounds on/off, volume, display duration, and preview any state from **Settings → Notifications**.
 - **Upgraded media preview & image editor** — **Back** / **Forward** history (also `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`), live zoom slider with `+` / `−` / **Fit**, live size and delete controls for the selected shape or text, and a **Save edits** button, alongside crop, draw, text, rectangle, arrow, eraser, blur/mosaic, and rotate tools.
+- **Automatic writing direction (RTL/LTR)** — the dashboard detects the language of each text as you type and renders Arabic/Hebrew right-to-left and English/Latin left-to-right across the composer, messages, streaming output, thinking steps, queued messages, titles, search, dialogs, and media text. Code blocks and inline code stay left-to-right, and mixed Arabic/English text follows the dominant language.
 - **Left-edge message quick-jump rail** — slim dots on the left edge of the conversation with a glowing active dot and a hover preview tooltip for jumping between your messages.
 - **Project actions** — the `+` button starts a new chat inside a project without stopping the current one; the `⋮` menu copies the project name, edits its display name, reveals it in the file manager, or deletes the project's dashboard sessions and attachments while keeping project files on disk.
 - **Drag & drop attachments** — drop files onto the composer with a visual overlay and the same size/count validation as the attachment picker.
@@ -123,6 +124,7 @@ Everything stays inside the project folder:
 | **Media Editor** | Crop, draw, text, shapes, arrows, eraser, blur/mosaic, rotate, Back/Forward history, live zoom, element scaling, Save edits |
 | **Projects & Files** | Project menu (copy name, settings, reveal, delete keeping disk files), new chat in project, drag & drop attachments |
 | **Message Navigation** | Left-edge quick-jump dots with active glow and hover preview tooltips |
+| **Automatic Writing Direction** | Detects Arabic/Hebrew (RTL) vs English/Latin (LTR) across composer, messages, titles, search, dialogs, and media text; code stays LTR |
 | **Session Management** | Rename sessions, favorites with a star, sub-conversation folders, search, and delete |
 | **Project + Normal Chats** | Work inside a selected folder or start an agent conversation without attaching a project |
 | **Local Models** | Ollama, LM Studio, GGUF model files, hardware fit lights, Hugging Face & Ollama search, resumable downloads |
@@ -190,6 +192,8 @@ chmod +x start.sh
 ```
 
 On first launch, the project downloads checksum-verified Node.js and installs the pinned official runtime packages inside `SnokCode/engine/`. Every later launch reuses that installation.
+
+On Windows, `START.bat` uses Windows PowerShell 5.1 or PowerShell 7, keeps the window open on failure, and writes bootstrap details to `SnokCode\data\logs\bootstrap.log` (runtime installation details go to `SnokCode\data\logs\runtime-install.log`).
 
 ### Desktop Shortcuts
 

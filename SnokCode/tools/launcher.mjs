@@ -32,8 +32,14 @@ async function main() {
     return console.log(`Ollama profile configured for ${args[0]}. Start its server in System before launching a session.`);
   }
   if (command === 'local-setup') {
-    const windows = process.platform === 'win32';
-    return run(windows ? 'powershell.exe' : 'bash', windows ? ['-NoProfile','-ExecutionPolicy','Bypass','-File',join(ROOT,'tools/setup_local_models.ps1')] : [join(ROOT,'tools/setup_local_models.sh')], { stdio: 'inherit', cwd: ROOT });
+    if (process.platform !== 'win32') return run('bash', [join(ROOT,'tools/setup_local_models.sh')], { stdio: 'inherit', cwd: ROOT });
+    const script = join(ROOT,'tools/setup_local_models.ps1');
+    const args = ['-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',script];
+    try { return await run('powershell.exe', args, { stdio: 'inherit', cwd: ROOT }); }
+    catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      return run('pwsh.exe', args, { stdio: 'inherit', cwd: ROOT });
+    }
   }
   if (!['dashboard','cli','resume'].includes(command)) throw new Error('Commands: dashboard, cli, resume <session-id>, install, update, rollback, status, local-setup, check-update, app-update');
   let executable = executableAt();
@@ -44,7 +50,13 @@ async function main() {
   if (!executable) await installRuntime({ onOutput: s => process.stdout.write(s) });
   if (command === 'dashboard') {
     const { startDashboard } = await import('../dashboard/server.mjs');
-    const dashboard = await startDashboard();
+    let dashboard;
+    try { dashboard = await startDashboard(); }
+    catch (error) {
+      if (error?.code !== 'EADDRINUSE') throw error;
+      console.log(`Port ${process.env.PORTABLE_AI_PORT || 3000} is already in use; starting the studio on a free port...`);
+      dashboard = await startDashboard({ port: 0 });
+    }
     console.log(`\n${APP.display} studio: ${dashboard.url}\nKeep this terminal open. Ctrl+C stops the studio.`);
     if (!process.env.PORTABLE_AI_NO_OPEN) {
       const op = process.platform === 'darwin' ? ['open',[dashboard.url]] : process.platform === 'win32' ? ['rundll32.exe',['url.dll,FileProtocolHandler',dashboard.url]] : ['xdg-open',[dashboard.url]];

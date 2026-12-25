@@ -1,4 +1,8 @@
 $ErrorActionPreference = "Continue"
+# Hugging Face and GitHub require TLS 1.2 on older Windows PowerShell / .NET builds.
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {}
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RootDir = (Resolve-Path "$ScriptDir\..").Path
 $DataDir = "$RootDir\data"
@@ -24,6 +28,32 @@ function Get-USBFreeSpaceGB {
         if ($drive) { return [math]::Round($drive.Free / 1GB, 1) }
     } catch {}
     return -1
+}
+
+function Invoke-PortableCurl {
+    param([string]$Url, [string]$Destination, [switch]$Resume)
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curl) {
+        $curlArgs = @('-L', '--fail', '--ssl-no-revoke')
+        if ($Resume) { $curlArgs += @('-C', '-') }
+        $curlArgs += @($Url, '-o', $Destination)
+        & $curl.Source @curlArgs
+        if ($LASTEXITCODE -eq 0) { return $true }
+        Write-Host "      curl.exe failed (exit $LASTEXITCODE); trying built-in downloader..." -ForegroundColor Yellow
+    }
+    try {
+        if ($Resume -and (Test-Path -LiteralPath $Destination)) {
+            $temp = "$Destination.part"
+            Invoke-WebRequest -Uri $Url -OutFile $temp -UseBasicParsing -ErrorAction Stop
+            Move-Item -LiteralPath $temp -Destination $Destination -Force -ErrorAction Stop
+        } else {
+            Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -ErrorAction Stop
+        }
+        return $true
+    } catch {
+        Write-Host "      Download error: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    }
 }
 
 Write-Host ""
@@ -180,11 +210,23 @@ if (Test-Path $OllamaExe) {
     Write-Host "      Engine already installed!" -ForegroundColor Green
 } else {
     Write-Host "      Downloading Ollama Engine (~100MB)..." -ForegroundColor Yellow
-    curl.exe -L --ssl-no-revoke $OllamaURL -o $OllamaDest
+    if (-not (Invoke-PortableCurl $OllamaURL $OllamaDest)) {
+        Write-Host "      ERROR: Failed to download engine!" -ForegroundColor Red
+        exit 1
+    }
     if (Test-Path $OllamaDest) {
         Write-Host "      Extracting to USB..." -ForegroundColor Yellow
-        Expand-Archive -Path $OllamaDest -DestinationPath $OllamaDir -Force
+        try {
+            Expand-Archive -Path $OllamaDest -DestinationPath $OllamaDir -Force -ErrorAction Stop
+        } catch {
+            Write-Host "      ERROR: Failed to extract engine: $($_.Exception.Message)" -ForegroundColor Red
+            exit 1
+        }
         Remove-Item $OllamaDest -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path $OllamaExe)) {
+            Write-Host "      ERROR: Ollama engine executable was not found after extraction!" -ForegroundColor Red
+            exit 1
+        }
         Write-Host "      Engine Installed successfully!" -ForegroundColor Green
     } else {
         Write-Host "      ERROR: Failed to download engine!" -ForegroundColor Red
@@ -244,10 +286,10 @@ foreach ($m in $SelectedModels) {
                 $existMegabytes = [math]::Round($existingSize / 1MB)
                 $expectMegabytes = [math]::Round($expectedSize / 1MB)
                 Write-Host ("      {0} is incomplete ({1} MB / {2} MB). Resuming..." -f $fileName, $existMegabytes, $expectMegabytes) -ForegroundColor Yellow
-                curl.exe -L -C - $($m.Tag) -o $dest
+                if (-not (Invoke-PortableCurl $m.Tag $dest -Resume)) { throw "Download failed" }
             } elseif (-not $fileComplete) {
                 Write-Host "      Downloading $fileName (speed + ETA shown below)..." -ForegroundColor Cyan
-                curl.exe -L -C - $($m.Tag) -o $dest
+                if (-not (Invoke-PortableCurl $m.Tag $dest)) { throw "Download failed" }
             }
 
             $modelFileContent = "FROM ./$fileName`nPARAMETER temperature 0.7`nPARAMETER top_p 0.9"
@@ -311,8 +353,13 @@ Set-Content -Path "$ModelsDir\installed-models.txt" -Value ($installedList -join
 Write-Host "`n[5/5] Finalizing Configurations..." -ForegroundColor Yellow
 
 $firstModelTag = $SelectedModels[0].Tag
-& (Join-Path (Split-Path $RootDir -Parent) 'START.bat') use-ollama $firstModelTag
-Write-Host "      Default Model set to: $firstModelTag" -ForegroundColor Green
+$startBat = Join-Path (Split-Path $RootDir -Parent) 'START.bat'
+& $startBat use-ollama $firstModelTag
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "      WARNING: Could not set the default model automatically. Run START.bat use-ollama $firstModelTag manually." -ForegroundColor Yellow
+} else {
+    Write-Host "      Default Model set to: $firstModelTag" -ForegroundColor Green
+}
 
 Write-Host "`n==========================================================" -ForegroundColor Cyan
 if ($downloadErrors.Count -gt 0) { Write-Host "   SETUP COMPLETE (with some download errors)" -ForegroundColor Yellow }

@@ -14,6 +14,65 @@ const SEARCH_ENGINE_NAMES={auto:'Auto · native when available, otherwise free s
 const storedPreference=(key,allowed,fallback)=>{try{const value=localStorage.getItem(key);return allowed.includes(value)?value:fallback;}catch{return fallback;}};
 const storedNumber=(key,min,max,fallback)=>{try{const value=Number(localStorage.getItem(key));return Number.isFinite(value)&&value>=min&&value<=max?Math.round(value):fallback;}catch{return fallback;}};
 const storedText=(key,fallback='')=>{try{return localStorage.getItem(key)||fallback;}catch{return fallback;}};
+// ---- Automatic language & writing direction (RTL/LTR) --------------------------------
+const RTL_LETTER_RANGES=[[0x0590,0x08FF],[0xFB1D,0xFDFF],[0xFE70,0xFEFF]];
+const LTR_LETTER_RANGES=[[0x0041,0x005A],[0x0061,0x007A],[0x00C0,0x00D6],[0x00D8,0x00F6],[0x00F8,0x02AF],[0x0370,0x03FF],[0x0400,0x052F],[0x0530,0x058F],[0x1E00,0x1EFF]];
+const inRanges=(code,ranges)=>ranges.some(([start,end])=>code>=start&&code<=end);
+function isRtlCode(code){return inRanges(code,RTL_LETTER_RANGES);}
+function isLtrCode(code){return inRanges(code,LTR_LETTER_RANGES);}
+function stripCodeForDirection(text){
+  return String(text??'')
+    .replace(/```[\s\S]*?```/g,' ')
+    .replace(/~~~[\s\S]*?~~~/g,' ')
+    .replace(/`[^`\n]*`/g,' ')
+    .replace(/\]\([^)]*\)/g,'] ')
+    .replace(/https?:\/\/\S+|www\.\S+/gi,' ')
+    .replace(/<[^>]+>/g,' ')
+    .replace(/(?:[A-Za-z]:)?(?:[\w.-]+[\\/])+[\w.-]+/g,' ')
+    .replace(/\b[\w-]+\.[A-Za-z]{1,5}\b/g,' ');
+}
+function detectTextInfo(text,{ignoreCode=true}={}){
+  let sample=String(text??'');
+  if(ignoreCode)sample=stripCodeForDirection(sample);
+  sample=sample.replace(/[\p{N}\p{P}\p{S}\p{M}\p{Z}\p{C}]/gu,'');
+  let rtl=0,ltr=0,first=null;
+  for(const ch of sample){
+    const code=ch.codePointAt(0);
+    if(isRtlCode(code)){rtl++;if(!first)first='rtl';}
+    else if(isLtrCode(code)){ltr++;if(!first)first='ltr';}
+  }
+  let dir='ltr';
+  if(rtl&&!ltr)dir='rtl';
+  else if(ltr&&!rtl)dir='ltr';
+  else if(rtl&&ltr){
+    if(rtl>=ltr*1.2)dir='rtl';
+    else if(ltr>=rtl*1.2)dir='ltr';
+    else dir=first||'ltr';
+  }
+  let lang='en';
+  if(dir==='rtl'){
+    if(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(sample))lang='ar';
+    else if(/[\u0590-\u05FF]/.test(sample))lang='he';
+    else if(/[\u0700-\u074F]/.test(sample))lang='syr';
+    else lang='ar';
+  }else{
+    if(/[\u0400-\u052F]/.test(sample))lang='ru';
+    else if(/[\u0370-\u03FF]/.test(sample))lang='el';
+    else if(/[\u0530-\u058F]/.test(sample))lang='hy';
+  }
+  return {dir,lang};
+}
+function detectTextDirection(text,options){return detectTextInfo(text,options).dir;}
+function applyAutoDirection(el,text,{ignoreCode=true,fallback='ltr'}={}){
+  if(!el)return fallback;
+  const value=String(text??'');
+  const info=value.trim()?detectTextInfo(value,{ignoreCode}):{dir:fallback,lang:'en'};
+  el.setAttribute('dir',info.dir);
+  el.setAttribute('lang',info.lang);
+  el.dataset.direction=info.dir;
+  return info.dir;
+}
+const dirAttrs=(text,{ignoreCode=true}={})=>{const info=detectTextInfo(text,{ignoreCode});return `dir="${info.dir}" lang="${info.lang}"`;};
 const state={config:{profiles:{}},providers:{},projectSettings:{},sessions:[],legacy:[],current:null,workspace:'',projectless:true,expandedProjects:new Set(),collapsedFolders:new Set(),selectedProfileId:null,editingNewAccount:false,selectedModels:[],snok:null,appVersion:'',runtime:{},responseTimeoutMs:900000,page:'studio',selectedProvider:'anthropic',models:[],attachments:[],running:false,runStatus:'idle',runStartedAt:null,runTimer:null,lastRunDurationMs:0,followOutput:true,durationNote:null,permissionMode:storedPreference('portable-permission-mode',['default','acceptEdits','bypassPermissions'],'default'),activePermissionMode:'default',thinkingEnabled:storedPreference('portable-thinking',['true','false'],'false')==='true',effort:storedPreference('portable-effort',EFFORT_LEVELS,'medium'),activeThinking:false,activeEffort:'medium',notificationsEnabled:storedPreference('portable-notifications',['true','false'],'true')==='true',notificationDurationMs:storedNumber('portable-notification-duration',1,60,5)*1000,notificationSoundsEnabled:storedPreference('portable-notification-sounds',['true','false'],'true')==='true',notificationVolume:storedNumber('portable-notification-volume',0,100,70),webSearchEngine:storedPreference('portable-search-engine',SEARCH_ENGINES,'auto'),searxngUrl:storedText('portable-searxng-url',''),hasExaKey:false,canResume:false,warning:null,slashItems:[],slashIndex:0,slashOpen:false,notifiedRuns:new Set(),suppressNotifications:false,skills:[],streaming:null,waiting:null,tools:new Map(),thinking:new Map(),seenEvents:new Set(),requestController:null,queuedMessages:[],queuedCollapsed:false};
 const attachmentObjectUrls=new Map();
 let dragDepth=0;
@@ -248,7 +307,8 @@ function syncComposer(){
   $('#thinking-toggle').disabled=!!state.current?.legacy||!!pending||!!warning;
   $('#effort-picker').disabled=!!state.current?.legacy||!!pending||!!warning;
   syncThinkingControls();
-  const prompt=$('#prompt'),style=getComputedStyle(prompt),lineHeight=parseFloat(style.lineHeight)||23,padding=(parseFloat(style.paddingTop)||0)+(parseFloat(style.paddingBottom)||0),minHeight=Math.ceil(lineHeight*2+padding),maxHeight=Math.ceil(lineHeight*5+padding);
+  const prompt=$('#prompt');applyAutoDirection(prompt,prompt.value);
+  const style=getComputedStyle(prompt),lineHeight=parseFloat(style.lineHeight)||23,padding=(parseFloat(style.paddingTop)||0)+(parseFloat(style.paddingBottom)||0),minHeight=Math.ceil(lineHeight*2+padding),maxHeight=Math.ceil(lineHeight*5+padding);
   prompt.style.height='auto';const target=Math.min(maxHeight,Math.max(minHeight,prompt.scrollHeight));prompt.style.height=`${target}px`;prompt.style.overflowY=prompt.scrollHeight>maxHeight?'auto':'hidden';
 }
 function showCapabilityWarning(event){
@@ -381,6 +441,7 @@ let dialogResolve=null;
 function dialog({title,html,confirm='Continue',cancel='Cancel',value}){
   if(dialogResolve){dialogResolve(null);dialogResolve=null;}
   $('#dialog-title').textContent=title;$('#dialog-content').innerHTML=html;$('#dialog-confirm').textContent=confirm;$('#dialog-cancel').textContent=cancel;
+  $$('input[type="text"],input:not([type]),textarea',$('#dialog-content')).forEach(el=>{if(!el.hasAttribute('dir'))el.setAttribute('dir','auto');applyAutoDirection(el,el.value||'');});
   $('#dialog').showModal();return new Promise(resolve=>{dialogResolve=result=>resolve(result);$('#dialog-form').onsubmit=e=>{e.preventDefault();const result=value?value():true;if(result===false)return;$('#dialog').close();dialogResolve?.(result);dialogResolve=null;};});
 }
 function closeDialog(){ $('#dialog').close();dialogResolve?.(null);dialogResolve=null; }
@@ -403,12 +464,12 @@ window.addEventListener('resize',()=>{if(innerWidth>=768&&$('#sidebar').classLis
 function renderBreadcrumb(){
   const settingsChild=state.page==='providers'||state.page==='system';
   $('#breadcrumb-icon').innerHTML=icon(state.page==='studio'?'folder':'settings');
-  $('#workspace-picker').textContent=state.page==='studio'?(state.projectless?'No project':projectDisplayName(state.workspace)):'Settings';
+  $('#workspace-picker').textContent=state.page==='studio'?(state.projectless?'No project':projectDisplayName(state.workspace)):'Settings';applyAutoDirection($('#workspace-picker'),$('#workspace-picker').textContent);
   $('#workspace-picker').title=state.page==='studio'?(state.projectless?'Attach this chat to a project folder':state.workspace):settingsChild?'Back to Settings':'Back to chat';
   $('#workspace-picker').classList.toggle('breadcrumb-current',state.page==='settings');
   $('#breadcrumb-separator').hidden=state.page==='settings';
   $('#page-title').hidden=state.page==='settings';
-  $('#page-title').textContent=state.page==='studio'?state.current?.title||'New session':state.page==='providers'?'AI Provider':'System diagnostics';
+  $('#page-title').textContent=state.page==='studio'?state.current?.title||'New session':state.page==='providers'?'AI Provider':'System diagnostics';applyAutoDirection($('#page-title'),$('#page-title').textContent);
 }
 function setPage(page){state.page=page;$$('.view').forEach(el=>el.hidden=el.id!==`view-${page}`);$$('[data-page]').forEach(el=>{el.classList.toggle('active',el.dataset.page===page);if(el.closest('nav'))el.setAttribute('aria-current',el.dataset.page===page?'page':'false');});renderBreadcrumb();closeDrawers();if(page==='providers'){renderProviders();const activeId=state.config.active,activeProfile=state.config.profiles[activeId];selectProvider(activeProfile?baseProviderId(activeId,activeProfile):state.selectedProvider,activeProfile?activeId:null);}if(page==='system')loadSystem().catch(e=>toast(e.message));if(page==='settings')loadSkills();}
 $$('[data-page]').forEach(el=>el.onclick=()=>setPage(el.dataset.page));$('.brand').addEventListener('click',e=>{if(e.target.closest('button'))return;e.preventDefault();setPage('studio');});
@@ -485,8 +546,8 @@ function updateHeader(){
   const providerLabel=ctxProfile?.name&&ctxProfile.name!==provider?`${provider} · ${ctxProfile.name}`:provider;
   $('#connection').innerHTML=`<span class="status-dot ${context?'':'pending'}"></span>${context?`${escape(providerLabel||context.provider)} · ${escape(context.model||'Model not selected')}`:'Choose an AI provider and model'}`;
   $('#settings-connection-summary').textContent=context?`${providerLabel||context.provider} · ${context.model||'Model not selected'}`:'No AI provider selected';
-  $('#setup-nudge').hidden=!!p;$('#workspace-name').textContent=state.projectless?'No project':projectDisplayName(state.workspace);$('#composer-workspace').title=state.projectless?'Choose a project folder':state.workspace;renderBreadcrumb();
-  $('#detail-workspace').textContent=state.projectless?'No project':projectDisplayName(state.current?.workspace||state.workspace);$('#detail-workspace').title=state.projectless?'Projectless agent conversation':state.current?.workspace||state.workspace;
+  $('#setup-nudge').hidden=!!p;$('#workspace-name').textContent=state.projectless?'No project':projectDisplayName(state.workspace);applyAutoDirection($('#workspace-name'),$('#workspace-name').textContent);$('#composer-workspace').title=state.projectless?'Choose a project folder':state.workspace;renderBreadcrumb();
+  $('#detail-workspace').textContent=state.projectless?'No project':projectDisplayName(state.current?.workspace||state.workspace);applyAutoDirection($('#detail-workspace'),$('#detail-workspace').textContent);$('#detail-workspace').title=state.projectless?'Projectless agent conversation':state.current?.workspace||state.workspace;
   $('#detail-provider').textContent=providerLabel||'—';$('#detail-model').textContent=context?.model||'—';
   const hasSession=!!state.current&&!state.current.legacy;
   $('#favorite-session').hidden=!hasSession;$('#rename-session').hidden=!hasSession;
@@ -514,16 +575,16 @@ function renderSessions(){
     for(const id of [...directMatch])addDescendants(id);
   }
   const actions=s=>s.legacy?'':`<div class="session-actions"><button type="button" class="icon-btn star-btn ${s.favorite?'active':''}" data-favorite="${escape(s.id)}" aria-label="${s.favorite?'Remove from favorites':'Add to favorites'}" title="${s.favorite?'Remove from favorites':'Add to favorites'}">${icon(s.favorite?'star-filled':'star')}</button><button type="button" class="icon-btn" data-add-sub="${escape(s.id)}" aria-label="New sub-conversation" title="New sub-conversation">${icon('folder-plus')}</button><button type="button" class="icon-btn" data-rename="${escape(s.id)}" aria-label="Rename ${escape(s.title)}" title="Rename session">${icon('edit')}</button>${!s.nativeConversation?`<button type="button" class="icon-btn delete-session" data-delete="${escape(s.id)}" aria-label="Delete ${escape(s.title)}" title="Delete session">${icon('trash')}</button>`:''}</div>`;
-  const simpleRow=s=>`<div class="session-row ${state.current?.id===s.id?'current':''} ${s.favorite?'favorite':''}"><button class="session-select" data-session="${escape(s.id)}" ${s.legacy?'data-legacy="true"':''} title="${escape(s.title)}"><span>${escape(s.title)}</span><time>${age(s.updated||s.created)}</time></button>${actions(s)}</div>`;
+  const simpleRow=s=>`<div class="session-row ${state.current?.id===s.id?'current':''} ${s.favorite?'favorite':''}"><button class="session-select" data-session="${escape(s.id)}" ${s.legacy?'data-legacy="true"':''} title="${escape(s.title)}"><span ${dirAttrs(s.title)}>${escape(s.title)}</span><time>${age(s.updated||s.created)}</time></button>${actions(s)}</div>`;
   const renderNode=(s,depth=0)=>{
     if(search&&!visible.has(s.id))return '';
     const children=(childrenOf.get(s.id)||[]).filter(c=>!search||visible.has(c.id));
     const expanded=!!search||!state.collapsedFolders.has(s.id);
     const rowClass=`session-row ${state.current?.id===s.id?'current':''} ${s.favorite?'favorite':''}`;
     if(children.length){
-      return `<div class="session-folder" data-folder="${escape(s.id)}" style="--depth:${depth}"><div class="${rowClass} folder-row"><button type="button" class="folder-toggle" data-folder-toggle="${escape(s.id)}" aria-expanded="${expanded}" aria-label="${expanded?'Collapse':'Expand'} ${escape(s.title)}" title="${expanded?'Collapse':'Expand'} sub-conversations">${icon('chevron')}</button><button class="session-select folder-select" data-session="${escape(s.id)}" title="${escape(s.title)}"><span class="session-folder-icon">${icon('folder')}</span><span class="session-title">${escape(s.title)}</span><span class="folder-count">${children.length}</span><time>${age(s.updated||s.created)}</time></button>${actions(s)}</div><div class="session-folder-children" ${expanded?'':'hidden'}>${children.map(c=>renderNode(c,depth+1)).join('')}</div></div>`;
+      return `<div class="session-folder" data-folder="${escape(s.id)}" style="--depth:${depth}"><div class="${rowClass} folder-row"><button type="button" class="folder-toggle" data-folder-toggle="${escape(s.id)}" aria-expanded="${expanded}" aria-label="${expanded?'Collapse':'Expand'} ${escape(s.title)}" title="${expanded?'Collapse':'Expand'} sub-conversations">${icon('chevron')}</button><button class="session-select folder-select" data-session="${escape(s.id)}" title="${escape(s.title)}"><span class="session-folder-icon">${icon('folder')}</span><span class="session-title" ${dirAttrs(s.title)}>${escape(s.title)}</span><span class="folder-count">${children.length}</span><time>${age(s.updated||s.created)}</time></button>${actions(s)}</div><div class="session-folder-children" ${expanded?'':'hidden'}>${children.map(c=>renderNode(c,depth+1)).join('')}</div></div>`;
     }
-    return `<div class="${rowClass}" style="--depth:${depth}"><button class="session-select" data-session="${escape(s.id)}" ${s.legacy?'data-legacy="true"':''} title="${escape(s.title)}"><span>${escape(s.title)}</span><time>${age(s.updated||s.created)}</time></button>${actions(s)}</div>`;
+    return `<div class="${rowClass}" style="--depth:${depth}"><button class="session-select" data-session="${escape(s.id)}" ${s.legacy?'data-legacy="true"':''} title="${escape(s.title)}"><span ${dirAttrs(s.title)}>${escape(s.title)}</span><time>${age(s.updated||s.created)}</time></button>${actions(s)}</div>`;
   };
   const rootsOf=items=>items.filter(s=>!s.parentId||!byId.has(s.parentId));
   const favorites=all.filter(s=>s.favorite&&!s.legacy&&(!search||s.title.toLowerCase().includes(search)));
@@ -533,7 +594,7 @@ function renderSessions(){
   for(const [workspace,items] of projects){
     const expanded=!!search||state.expandedProjects.has(workspace);
     const displayName=projectDisplayName(workspace);
-    html+=`<section class="sidebar-group project-group ${expanded?'expanded':'collapsed'}"><div class="project-row"><button type="button" class="project-heading" data-project-toggle="${escape(workspace)}" aria-expanded="${expanded}" title="${expanded?'Collapse':'Expand'} ${escape(displayName)}">${icon('folder')}<strong>${escape(displayName)}</strong><span class="project-count">${items.length}</span><span class="project-chevron">${icon('chevron')}</span></button><div class="project-actions"><button type="button" class="project-action" data-project-new="${escape(workspace)}" aria-label="New chat in ${escape(displayName)}" title="New chat in this project">${icon('plus')}</button><button type="button" class="project-action" data-project-menu="${escape(workspace)}" aria-label="Project options for ${escape(displayName)}" title="Project options">${icon('more')}</button></div></div><div class="project-conversations" ${expanded?'':'hidden'}>${rootsOf(items).map(s=>renderNode(s)).join('')}</div></section>`;
+    html+=`<section class="sidebar-group project-group ${expanded?'expanded':'collapsed'}"><div class="project-row"><button type="button" class="project-heading" data-project-toggle="${escape(workspace)}" aria-expanded="${expanded}" title="${expanded?'Collapse':'Expand'} ${escape(displayName)}">${icon('folder')}<strong ${dirAttrs(displayName)}>${escape(displayName)}</strong><span class="project-count">${items.length}</span><span class="project-chevron">${icon('chevron')}</span></button><div class="project-actions"><button type="button" class="project-action" data-project-new="${escape(workspace)}" aria-label="New chat in ${escape(displayName)}" title="New chat in this project">${icon('plus')}</button><button type="button" class="project-action" data-project-menu="${escape(workspace)}" aria-label="Project options for ${escape(displayName)}" title="Project options">${icon('more')}</button></div></div><div class="project-conversations" ${expanded?'':'hidden'}>${rootsOf(items).map(s=>renderNode(s)).join('')}</div></section>`;
   }
   if(recent.length)html+=`<section class="sidebar-group conversations-group"><div class="sidebar-group-title"><span>Conversations</span><span>${recent.length}</span></div>${rootsOf(recent).map(s=>renderNode(s)).join('')}</section>`;
   $('#session-list').innerHTML=html||`<p class="sidebar-empty">${search?'No matching conversations.':'Start a normal chat or open a project folder.'}</p>`;
@@ -554,9 +615,9 @@ async function toggleFavorite(id){
 }
 async function renameSession(id){
   const s=state.sessions.find(x=>x.id===id)||state.current;if(!s)return;
-  const title=await dialog({title:'Rename session',html:`<label for="session-title-input">Session title<input id="session-title-input" required maxlength="200" value="${escape(s.title)}" autocomplete="off"></label>`,confirm:'Save name',value:()=>{const v=$('#session-title-input').value.trim();return v||false;}});
+  const title=await dialog({title:'Rename session',html:`<label for="session-title-input">Session title<input id="session-title-input" dir="auto" required maxlength="200" value="${escape(s.title)}" autocomplete="off"></label>`,confirm:'Save name',value:()=>{const v=$('#session-title-input').value.trim();return v||false;}});
   if(!title)return;
-  try{const updated=await api(`/api/sessions/${id}/rename`,{title});Object.assign(s,{title:updated.title});if(state.current?.id===id){state.current.title=updated.title;updateHeader();if(state.page==='studio')$('#page-title').textContent=updated.title;}renderSessions();toast('Session renamed.');}
+  try{const updated=await api(`/api/sessions/${id}/rename`,{title});Object.assign(s,{title:updated.title});if(state.current?.id===id){state.current.title=updated.title;updateHeader();if(state.page==='studio'){$('#page-title').textContent=updated.title;applyAutoDirection($('#page-title'),updated.title);}}renderSessions();toast('Session renamed.');}
   catch(e){toast(e.message);}
 }
 async function addSubConversation(parentId){
@@ -587,7 +648,7 @@ function openProjectMenu(workspace,anchor){
     if(action==='copy'){
       try{await navigator.clipboard.writeText(displayName);toast(`Copied “${displayName}”.`);}catch{toast('Clipboard unavailable.');}
     }else if(action==='settings'){
-      const saved=await dialog({title:'Project settings',html:`<p><strong>${escape(displayName)}</strong></p><p class="muted">${escape(workspace)}</p><p>${count} conversation${count===1?'':'s'} in this project.</p><label for="project-name-input">Display name <span class="muted">(optional)</span><input id="project-name-input" maxlength="80" value="${escape(state.projectSettings[workspace]?.name||'')}" placeholder="${escape(shortPath(workspace))}" autocomplete="off"></label><p class="muted">Leave blank to use the folder name. Project files on disk are never changed.</p>`,confirm:'Save settings',cancel:'Close',value:()=>$('#project-name-input').value});
+      const saved=await dialog({title:'Project settings',html:`<p><strong ${dirAttrs(displayName)}>${escape(displayName)}</strong></p><p class="muted" ${dirAttrs(workspace)}>${escape(workspace)}</p><p>${count} conversation${count===1?'':'s'} in this project.</p><label for="project-name-input">Display name <span class="muted">(optional)</span><input id="project-name-input" dir="auto" maxlength="80" value="${escape(state.projectSettings[workspace]?.name||'')}" placeholder="${escape(shortPath(workspace))}" autocomplete="off"></label><p class="muted">Leave blank to use the folder name. Project files on disk are never changed.</p>`,confirm:'Save settings',cancel:'Close',value:()=>$('#project-name-input').value});
       if(saved===null||saved===undefined)return;
       try{
         const result=await api('/api/projects/settings',{workspace,name:String(saved)});
@@ -597,7 +658,7 @@ function openProjectMenu(workspace,anchor){
     }else if(action==='reveal'){
       try{await api('/api/workspace/reveal',{workspace});toast('Opened the project folder.');}catch(e){toast(e.message);}
     }else if(action==='delete'){
-      const ok=await dialog({title:'Delete project?',html:`<p>Remove <strong>${escape(displayName)}</strong> and its ${count} conversation${count===1?'':'s'} from Snok Code AI?</p><p class="muted">Your project files on disk are kept. Active turns in this project will be stopped.</p>`,confirm:'Delete project'});
+      const ok=await dialog({title:'Delete project?',html:`<p>Remove <strong ${dirAttrs(displayName)}>${escape(displayName)}</strong> and its ${count} conversation${count===1?'':'s'} from Snok Code AI?</p><p class="muted">Your project files on disk are kept. Active turns in this project will be stopped.</p>`,confirm:'Delete project'});
       if(!ok)return;
       try{
         const result=await api('/api/projects/delete',{workspace});
@@ -613,7 +674,7 @@ function openProjectMenu(workspace,anchor){
 document.addEventListener('click',e=>{if(!e.target.closest('#project-menu')&&!e.target.closest('[data-project-menu]'))closeProjectMenu();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#project-menu').hidden)closeProjectMenu();});
 async function refreshSessions(){const data=await api('/api/sessions');state.sessions=data.sessions;state.legacy=data.legacy;const latest=state.sessions.find(s=>s.id===state.current?.id);if(latest){Object.assign(state.current,latest);if(state.page==='studio')$('#page-title').textContent=latest.title;updateHeader();}renderSessions();}
-$('#session-search').oninput=renderSessions;
+$('#session-search').oninput=()=>{applyAutoDirection($('#session-search'),$('#session-search').value);renderSessions();};
 function detachRunStream(){state.requestController?.abort();state.requestController=null;}
 function resetSession(){detachRunStream();if($('#media-dialog')?.open)closeMediaViewer();state.current=null;revokeAllAttachmentUrls();state.attachments=[];dragDepth=0;const overlay=$('#drop-overlay');if(overlay)overlay.hidden=true;$('#composer')?.classList.remove('dragging');renderAttachments();state.running=false;state.followOutput=true;state.durationNote=null;state.canResume=false;state.warning=null;const warningPanel=$('#capability-warning');if(warningPanel)warningPanel.hidden=true;$('#composer')?.classList.remove('has-warning');closeSlashMenu();state.tools.clear();state.thinking.clear();state.seenEvents.clear();requests.clear();state.streaming=null;clearWaiting();$('#transcript').replaceChildren();refreshMessageNav();hideMessageNavTip();renderQueuedMessages();$('#welcome').hidden=false;$('#activity-list').innerHTML=`<div class="activity-empty"><div class="activity-empty-icon">${icon('activity')}</div><strong>A clear view of every step</strong><p>Tool calls and results appear here.<br>Answer requests in your composer.</p></div>`;$('#activity-count').textContent='0';$('#usage-details').replaceChildren();$('#prompt').disabled=false;setRunStatus('idle');updateHeader();renderSessions();}
 async function newSession(){state.projectless=true;resetSession();setPage('studio');$('#prompt').focus();}
@@ -659,9 +720,11 @@ async function ensureSession(){
   state.current=await api('/api/sessions',{workspace:state.workspace,projectless:state.projectless,trusted:true});updateHeader();await refreshSessions();return true;
 }
 function renderMessageBody(body,text){
+  applyAutoDirection(body,text);
   body.innerHTML=DOMPurify.sanitize(marked.parse(text||''),{FORBID_TAGS:['style','iframe','form','input','button'],FORBID_ATTR:['style'],ALLOW_DATA_ATTR:false});
   body.querySelectorAll('a').forEach(a=>{if(!/^https?:\/\//i.test(a.getAttribute('href')||''))a.removeAttribute('href');else{a.target='_blank';a.rel='noopener noreferrer';}});
   body.querySelectorAll('img').forEach(img=>{if(!/^data:image\/(png|jpeg|gif|webp);base64,/.test(img.getAttribute('src')||''))img.remove();});
+  body.querySelectorAll('pre, code').forEach(el=>el.setAttribute('dir','ltr'));
   body.querySelectorAll('pre code').forEach(code=>{
     if(code.textContent.length<100000)try{hljs.highlightElement(code);}catch{}
     const label=document.createElement('span');label.className='code-label';label.textContent=[...code.classList].find(c=>c.startsWith('language-'))?.slice(9)||'code';
@@ -694,7 +757,7 @@ function addMessage(role,text,streaming=false,id,attachments=[],userIndex){
   if(id)el.dataset.messageId=id;
   if(role==='user'){el.dataset.userIndex=String(ordinal);el.dataset.rawText=text;}
   el.innerHTML=`<div class="message-header"${continuation?' hidden':''}><span class="avatar">${role==='user'?'Y':icon('spark')}</span>${role==='user'?'You':'Agent'}${streaming?'<span class="muted">· working</span>':''}</div><div class="message-body"></div>`;
-  const body=el.querySelector('.message-body');if(streaming||role==='user'){body.textContent=text;if(role==='user')body.style.whiteSpace='pre-wrap';}else{
+  const body=el.querySelector('.message-body');if(streaming||role==='user'){body.textContent=text;applyAutoDirection(body,text);if(role==='user')body.style.whiteSpace='pre-wrap';}else{
     renderMessageBody(body,text);
   }
   if(attachments.length){
@@ -702,8 +765,9 @@ function addMessage(role,text,streaming=false,id,attachments=[],userIndex){
     files.innerHTML=attachments.map(file=>{
       const src=attachmentUrl(state.current?.id,file.id),image=isImageType(file.type,file.name),video=isVideoType(file.type,file.name);
       const preview=image?`<img src="${src}" alt="">`:video?`<video src="${src}" muted preload="metadata"></video>`:`<span class="attachment-file-icon">${icon('file')}</span>`;
-      return `<button type="button" class="attachment-thumb ${image?'image':video?'video':'file'}" data-attachment-id="${escape(file.id)}" data-attachment-name="${escape(file.name)}" data-attachment-type="${escape(file.type||'')}" data-attachment-size="${Number(file.size)||0}" title="Open ${escape(file.name)}">${preview}<span class="attachment-thumb-copy"><span>${escape(file.name)}</span><small>${formatBytes(file.size)}</small></span></button>`;
+      return `<button type="button" class="attachment-thumb ${image?'image':video?'video':'file'}" data-attachment-id="${escape(file.id)}" data-attachment-name="${escape(file.name)}" data-attachment-type="${escape(file.type||'')}" data-attachment-size="${Number(file.size)||0}" title="Open ${escape(file.name)}">${preview}<span class="attachment-thumb-copy"><span ${dirAttrs(file.name)}>${escape(file.name)}</span><small>${formatBytes(file.size)}</small></span></button>`;
     }).join('');
+    files.setAttribute('dir','ltr');
     files.querySelectorAll('.attachment-thumb').forEach(button=>button.onclick=()=>openMediaViewer({src:attachmentUrl(state.current?.id,button.dataset.attachmentId),name:button.dataset.attachmentName,type:button.dataset.attachmentType,size:Number(button.dataset.attachmentSize)||0,sessionId:state.current?.id,attachmentId:button.dataset.attachmentId}));
     body.append(files);
   }
@@ -723,8 +787,8 @@ function startEditUserMessage(el){
   const body=el.querySelector('.message-body'),actions=el.querySelector('.message-actions'),original=el.dataset.rawText||body.textContent;
   el.classList.add('editing');body.hidden=true;if(actions)actions.hidden=true;
   const editor=document.createElement('div');editor.className='message-edit';
-  editor.innerHTML=`<textarea class="message-edit-input" rows="3" aria-label="Edit message"></textarea><div class="message-edit-actions"><button type="button" class="primary" data-edit-save>Save &amp; resend</button><button type="button" class="secondary" data-edit-cancel>Cancel</button></div>`;
-  const input=editor.querySelector('.message-edit-input');input.value=original;
+  editor.innerHTML=`<textarea class="message-edit-input" dir="auto" rows="3" aria-label="Edit message"></textarea><div class="message-edit-actions"><button type="button" class="primary" data-edit-save>Save &amp; resend</button><button type="button" class="secondary" data-edit-cancel>Cancel</button></div>`;
+  const input=editor.querySelector('.message-edit-input');input.value=original;applyAutoDirection(input,original);
   const close=()=>{editor.remove();el.classList.remove('editing');body.hidden=false;if(actions)actions.hidden=false;};
   const save=async()=>{
     const value=input.value.trim();if(!value){toast('Write a message before saving.');input.focus();return;}
@@ -734,7 +798,7 @@ function startEditUserMessage(el){
       const updated=await api(`/api/sessions/${id}/edit-message`,{userIndex:Number(el.dataset.userIndex),text:value});
       close();
       let next=el.nextElementSibling;while(next){const remove=next;next=next.nextElementSibling;remove.remove();}
-      el.dataset.rawText=value;body.textContent=value;body.style.whiteSpace='pre-wrap';refreshMessageNav();
+      el.dataset.rawText=value;body.textContent=value;applyAutoDirection(body,value);body.style.whiteSpace='pre-wrap';refreshMessageNav();
       state.tools.clear();state.thinking.clear();state.seenEvents.clear();state.streaming=null;state.durationNote=null;state.canResume=false;hideCapabilityWarning();
       state.lastRunDurationMs=Number(updated.durationMs)||0;
       Object.assign(state.current,updated);updateUsage(updated.usage,updated.costUSD);updateHeader();renderSessions();
@@ -780,7 +844,8 @@ function appendTimelineStep(el){
 }
 function renderChatTool(event){
   const el=document.createElement('details');el.className='chat-tool';el.dataset.toolId=event.id;
-  el.innerHTML=`<summary title="Expand ${escape(event.name)} details"><span class="chat-tool-icon">${icon(event.name==='Read'?'review':'terminal')}</span><span class="chat-tool-name">${escape(event.name)}</span><span class="step-separator">·</span><span class="chat-tool-summary">${escape(compactToolSummary(event.name,event.input))}</span><span class="chat-tool-state ${escape(event.status)}">${escape(event.status)}</span><span class="chat-tool-chevron">${icon('chevron')}</span></summary><div class="chat-tool-body"><div class="chat-tool-section"><span>INPUT</span><pre>${escape(toolInput(event.name,event.input))}</pre></div><div class="chat-tool-result" hidden><span>OUTPUT</span><pre></pre></div></div>`;
+  const summary=compactToolSummary(event.name,event.input);
+  el.innerHTML=`<summary title="Expand ${escape(event.name)} details"><span class="chat-tool-icon">${icon(event.name==='Read'?'review':'terminal')}</span><span class="chat-tool-name">${escape(event.name)}</span><span class="step-separator">·</span><span class="chat-tool-summary" ${dirAttrs(summary)}>${escape(summary)}</span><span class="chat-tool-state ${escape(event.status)}">${escape(event.status)}</span><span class="chat-tool-chevron">${icon('chevron')}</span></summary><div class="chat-tool-body"><div class="chat-tool-section"><span>INPUT</span><pre dir="ltr">${escape(toolInput(event.name,event.input))}</pre></div><div class="chat-tool-result" hidden><span>OUTPUT</span><pre dir="ltr"></pre></div></div>`;
   return appendTimelineStep(el);
 }
 function thinkingElement(id,effort,streaming=false){
@@ -801,7 +866,7 @@ function setThinkingEffort(el,effort){
 function renderThinking(event){
   if(!event.text?.trim())return;
   const el=thinkingElement(event.id,event.effort,false);
-  el.querySelector('.thinking-text').textContent=event.text;
+  const textEl=el.querySelector('.thinking-text');textEl.textContent=event.text;applyAutoDirection(textEl,event.text);
   el.classList.remove('streaming');el.querySelector('.thinking-status').textContent='Thought';
   setThinkingEffort(el,event.effort);
   scrollConversation();
@@ -809,7 +874,7 @@ function renderThinking(event){
 function renderThinkingDelta(event){
   const text=event.text||'';if(!text)return;
   const el=thinkingElement(event.id,event.effort,true);
-  el.querySelector('.thinking-text').textContent+=text;
+  const textEl=el.querySelector('.thinking-text');textEl.textContent+=text;applyAutoDirection(textEl,textEl.textContent);
   setThinkingEffort(el,event.effort);
   scrollConversation();
 }
@@ -817,7 +882,7 @@ function renderHistoryNote(text){const el=document.createElement('p');el.classNa
 function hideMessageNavTip(){const tip=$('#message-nav-tip');if(!tip)return;tip.classList.remove('show');tip.hidden=true;}
 function showMessageNavTip(dot,text){
   const tip=$('#message-nav-tip');if(!tip||!text)return;
-  tip.textContent=text;tip.hidden=false;tip.classList.remove('show');
+  tip.textContent=text;applyAutoDirection(tip,text);tip.hidden=false;tip.classList.remove('show');
   const r=dot.getBoundingClientRect(),tw=tip.offsetWidth,th=tip.offsetHeight;
   let left=r.right+12;if(left+tw>innerWidth-8)left=Math.max(8,r.left-tw-12);
   const top=Math.max(8+th/2,Math.min(innerHeight-th/2-8,r.top+r.height/2));
@@ -964,7 +1029,7 @@ function renderEvent(event,replay=false,sessionId=state.current?.id){
   if(event.type==='tool'){
     clearWaiting();
     if(!state.tools.size)$('#activity-list').replaceChildren();
-    const inspector=document.createElement('details');inspector.className='tool-item';inspector.innerHTML=`<summary>${icon('terminal')}<strong>${escape(event.name)}</strong><span class="tool-state">${escape(event.status)}</span></summary><pre class="tool-output">${escape(pretty(event.input))}</pre>`;
+    const inspector=document.createElement('details');inspector.className='tool-item';inspector.innerHTML=`<summary>${icon('terminal')}<strong>${escape(event.name)}</strong><span class="tool-state">${escape(event.status)}</span></summary><pre class="tool-output" dir="ltr">${escape(pretty(event.input))}</pre>`;
     const chat=renderChatTool(event);state.tools.set(event.id,{inspector,chat,name:event.name,input:event.input,status:event.status});$('#activity-list').append(inspector);$('#activity-count').textContent=state.tools.size;scrollConversation();
   }
   if(['tool_result','tool_status'].includes(event.type)){
@@ -972,8 +1037,8 @@ function renderEvent(event,replay=false,sessionId=state.current?.id){
       record.status=event.status;
       for(const el of [record.inspector,record.chat]){const status=el.querySelector('.tool-state,.chat-tool-state');status.textContent=event.status;status.className=status.classList.contains('tool-state')?'tool-state':'chat-tool-state';status.classList.add(event.status);}
       if(event.type==='tool_result'){
-        const out=document.createElement('pre');out.className='tool-output';out.textContent=pretty(event.output);record.inspector.append(out);
-        const result=record.chat.querySelector('.chat-tool-result');result.hidden=false;result.querySelector('pre').textContent=pretty(event.output);
+        const out=document.createElement('pre');out.className='tool-output';out.dir='ltr';out.textContent=pretty(event.output);record.inspector.append(out);
+        const result=record.chat.querySelector('.chat-tool-result');result.hidden=false;result.querySelector('pre').dir='ltr';result.querySelector('pre').textContent=pretty(event.output);
       }
     }
   }
@@ -1011,7 +1076,7 @@ function renderQueuedMessages(){
   panel.classList.toggle('collapsed',!!state.queuedCollapsed);
   const toggle=$('#queued-toggle');if(toggle)toggle.setAttribute('aria-expanded',String(!state.queuedCollapsed));
   list.hidden=!!state.queuedCollapsed;
-  list.innerHTML=items.map(item=>`<div class="queued-item" data-queued-id="${escape(item.id)}"><span class="queued-text">${escape(item.text)}</span><div class="queued-actions"><button type="button" class="queued-action" data-queued-action="send" aria-label="Send this message now" title="Send now">${icon('arrow-right')}</button><button type="button" class="queued-action" data-queued-action="edit" aria-label="Edit queued message" title="Edit">${icon('edit')}</button><button type="button" class="queued-action" data-queued-action="delete" aria-label="Delete queued message" title="Delete">${icon('trash')}</button></div></div>`).join('');
+  list.innerHTML=items.map(item=>{const info=detectTextInfo(item.text);return `<div class="queued-item" data-queued-id="${escape(item.id)}"><span class="queued-text" dir="${info.dir}" lang="${info.lang}">${escape(item.text)}</span><div class="queued-actions"><button type="button" class="queued-action" data-queued-action="send" aria-label="Send this message now" title="Send now">${icon('arrow-right')}</button><button type="button" class="queued-action" data-queued-action="edit" aria-label="Edit queued message" title="Edit">${icon('edit')}</button><button type="button" class="queued-action" data-queued-action="delete" aria-label="Delete queued message" title="Delete">${icon('trash')}</button></div></div>`;}).join('');
   $$('.queued-item',list).forEach(row=>{
     const id=row.dataset.queuedId;
     row.querySelector('[data-queued-action="send"]').onclick=()=>sendQueuedNow(id);
@@ -1111,6 +1176,11 @@ $('#prompt').addEventListener('keydown',e=>{
 });
 $('#prompt').addEventListener('input',()=>{syncComposer();updateSlashMenu();});
 $('#prompt').addEventListener('click',updateSlashMenu);
+document.addEventListener('input',event=>{
+  const el=event.target;
+  if(!el||el.id==='prompt')return;
+  if(el.tagName==='TEXTAREA'||(el.tagName==='INPUT'&&['text','search'].includes(el.type)))applyAutoDirection(el,el.value);
+});
 document.addEventListener('click',e=>{if(state.slashOpen&&!e.target.closest('#prompt')&&!e.target.closest('#slash-menu'))closeSlashMenu();});
 const formatBytes=size=>size>=1024*1024?`${(size/1024/1024).toFixed(1)} MB`:size>=1024?`${Math.ceil(size/1024)} KB`:`${size} B`;
 const attachmentUrl=(sessionId,id)=>`/api/sessions/${encodeURIComponent(sessionId||'')}/attachments/${encodeURIComponent(id||'')}?token=${encodeURIComponent(token)}`;
@@ -1138,7 +1208,7 @@ function renderAttachments(){
   list.innerHTML=state.attachments.map((file,index)=>{
     const src=fileObjectUrl(file),image=isImageType(file.type,file.name),video=isVideoType(file.type,file.name);
     const preview=image?`<img src="${src}" alt="">`:video?`<video src="${src}" muted preload="metadata"></video>`:`<span class="attachment-file-icon">${icon('file')}</span>`;
-    return `<span class="attachment-chip"><button type="button" class="attachment-preview ${image?'image':video?'video':'file'}" data-preview-attachment="${index}" title="Preview ${escape(file.name)}" aria-label="Preview ${escape(file.name)}">${preview}</button><span class="attachment-copy" title="${escape(file.name)}">${escape(file.name)}</span><small>${formatBytes(file.size)}</small><button type="button" class="attachment-remove" data-remove-attachment="${index}" aria-label="Remove ${escape(file.name)}">${icon('close')}</button></span>`;
+    return `<span class="attachment-chip"><button type="button" class="attachment-preview ${image?'image':video?'video':'file'}" data-preview-attachment="${index}" title="Preview ${escape(file.name)}" aria-label="Preview ${escape(file.name)}">${preview}</button><span class="attachment-copy" ${dirAttrs(file.name)} title="${escape(file.name)}">${escape(file.name)}</span><small>${formatBytes(file.size)}</small><button type="button" class="attachment-remove" data-remove-attachment="${index}" aria-label="Remove ${escape(file.name)}">${icon('close')}</button></span>`;
   }).join('');
   $$('[data-preview-attachment]',list).forEach(button=>button.onclick=()=>{
     const file=state.attachments[Number(button.dataset.previewAttachment)];if(!file)return;
@@ -1450,7 +1520,7 @@ function openMediaViewer({src,name='Attachment',type='',size=0,file=null,session
   closeMediaViewer();
   mediaCurrent={src,name,type,size,file,sessionId,attachmentId};
   const image=isImageType(type,name),video=isVideoType(type,name),text=isTextType(type,name);
-  $('#media-title').textContent=name;
+  $('#media-title').textContent=name;applyAutoDirection($('#media-title'),name);
   $('#media-meta').textContent=`${type||'File'}${size?` · ${formatBytes(size)}`:''}`;
   const wrap=$('#media-canvas-wrap'),videoEl=$('#media-video'),textEl=$('#media-text'),fileEl=$('#media-file'),toolbar=$('#media-toolbar'),viewbar=$('#media-viewbar'),save=$('#media-save');
   wrap.hidden=true;videoEl.hidden=true;textEl.hidden=true;fileEl.hidden=true;toolbar.hidden=true;viewbar.hidden=true;save.hidden=true;
@@ -1497,7 +1567,7 @@ function openMediaViewer({src,name='Attachment',type='',size=0,file=null,session
     const headers={};if(sessionId&&attachmentId)headers['X-Portable-Token']=token;
     fetch(src,{headers}).then(r=>{if(!r.ok)throw new Error('Could not load preview');return r.text();}).then(body=>{
       if(!mediaCurrent||mediaCurrent.src!==src)return;
-      textEl.textContent=body.length>200000?`${body.slice(0,200000)}\n\n… preview truncated (${formatBytes(body.length)} total).`:(body||'(empty file)');
+      textEl.textContent=body.length>200000?`${body.slice(0,200000)}\n\n… preview truncated (${formatBytes(body.length)} total).`:(body||'(empty file)');applyAutoDirection(textEl,textEl.textContent);
     }).catch(()=>{if(mediaCurrent?.src===src)textEl.textContent='Preview could not be loaded. Use Download to open the file.';});
   }
   dialog.showModal();

@@ -49,6 +49,28 @@ test('drag and drop, project actions, message jump dots, attachment previews and
   assert.match(js,/addAttachmentFiles/);assert.match(js,/openMediaViewer/);assert.match(js,/mediaRotate/);assert.match(js,/mediaRedo/);assert.match(js,/compositeCanvas/);assert.match(js,/fitMediaZoom/);assert.match(js,/pixelate/);assert.match(js,/queueMessage/);assert.match(js,/renderQueuedMessages/);assert.match(js,/sendQueuedNow/);assert.match(js,/data-project-new/);assert.match(js,/projectDisplayName/);
   assert.match(css,/\.drop-overlay\{/);assert.match(css,/\.message-nav\{/);assert.match(css,/\.project-menu\{/);assert.match(css,/\.media-dialog\{/);assert.match(css,/\.media-viewbar\{/);assert.match(css,/\.attachment-preview\{/);assert.match(css,/\.queued-messages\{/);assert.match(css,/\.queued-item\{/);
 });
+test('writing direction is detected automatically per language and applied across the UI', () => {
+  for (const id of ['prompt', 'session-search', 'media-text-input', 'workspace-picker', 'page-title', 'workspace-name', 'detail-workspace', 'account-name', 'site-query']) {
+    assert.match(html, new RegExp(`id="${id}"[^>]*dir="auto"`), id);
+  }
+  for (const name of ['detectTextInfo', 'detectTextDirection', 'applyAutoDirection', 'stripCodeForDirection', 'isRtlCode', 'isLtrCode']) {
+    assert.match(js, new RegExp(`function ${name}\\(`), name);
+  }
+  assert.match(js, /ignoreCode=true/);
+  assert.match(js, /applyAutoDirection\(prompt,prompt\.value\)/);
+  assert.match(js, /body\.querySelectorAll\('pre, code'\)\.forEach\(el=>el\.setAttribute\('dir','ltr'\)\)/);
+  assert.match(js, /queued-text" dir="\$\{info\.dir\}"/);
+  assert.match(js, /applyAutoDirection\(tip,text\)/);
+  assert.match(js, /applyAutoDirection\(textEl,event\.text\)/);
+  assert.match(css, /\.composer textarea\{text-align:start\}/);
+  assert.match(css, /\.composer textarea\[dir="rtl"\]\{text-align:right\}/);
+  assert.match(css, /\.message-body\[dir="rtl"\]/);
+  assert.match(css, /\.message-body pre\{[^}]*direction:ltr/);
+  assert.match(css, /\.message-body code\{[^}]*unicode-bidi:isolate/);
+  assert.match(css, /\.queued-text\[dir="rtl"\]/);
+  assert.match(css, /\.message-nav-tip\[dir="rtl"\]/);
+  assert.match(css, /\.thinking-step>div\[dir="rtl"\]/);
+});
 test('the root of the project holds only the launchers and the markdown files; everything else is in SnokCode', () => {
   const root = new URL('../../', import.meta.url);
   const entries = readdirSyncSafe(root).filter(n => !n.startsWith('.'));
