@@ -18,6 +18,29 @@ OLLAMA_DIR="$DATA_DIR/ollama"
 OS_NAME=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m)
 
+# Extract Ollama archives without requiring the zstd CLI (Node.js 22.15+ includes zstd).
+extract_ollama_archive() {
+    local archive="$1" dest="$2"
+    if [[ "$archive" == *.tar.zst ]]; then
+        if command -v zstd >/dev/null 2>&1; then
+            if zstd -dc "$archive" | tar -xf - -C "$dest"; then return 0; else return 1; fi
+        fi
+        if command -v node >/dev/null 2>&1 && node -e "const z=require('zlib');process.exit(typeof z.zstdDecompressSync==='function'?0:1)" >/dev/null 2>&1; then
+            local tmp_tar="${archive%.zst}"
+            if ! node -e "const fs=require('fs'),z=require('zlib');fs.writeFileSync(process.argv[2],z.zstdDecompressSync(fs.readFileSync(process.argv[1])));" "$archive" "$tmp_tar"; then
+                rm -f "$tmp_tar"
+                return 1
+            fi
+            if tar -xf "$tmp_tar" -C "$dest"; then rm -f "$tmp_tar"; return 0; fi
+            rm -f "$tmp_tar"
+            return 1
+        fi
+        echo -e "${RED}ERROR: Cannot extract $archive. Install zstd (e.g. sudo apt install zstd) or Node.js 22.15+ and try again.${RESET}"
+        return 1
+    fi
+    tar -xf "$archive" -C "$dest"
+}
+
 if [ "$OS_NAME" = "darwin" ]; then
     PLATFORM="darwin"
     OLLAMA_EXT="tgz"
@@ -25,11 +48,6 @@ if [ "$OS_NAME" = "darwin" ]; then
 elif [ "$OS_NAME" = "linux" ]; then
     PLATFORM="linux"
     OLLAMA_EXT="tar.zst"
-    if ! command -v zstd >/dev/null 2>&1; then
-        echo -e "${RED}[ERROR] zstd is not installed but is required to extract Ollama on Linux.${RESET}"
-        echo -e "${YELLOW}Please install zstd (e.g. sudo apt install zstd) and try again.${RESET}"
-        exit 1
-    fi
     if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; then
         OLLAMA_URL="https://github.com/ollama/ollama/releases/latest/download/ollama-linux-amd64.tar.zst"
     elif [ "$ARCH" = "arm64" ] || [ "$ARCH" = "aarch64" ]; then
@@ -45,6 +63,9 @@ fi
 
 OLLAMA_EXE="$OLLAMA_DIR/ollama-$PLATFORM"
 [ "$PLATFORM" = "darwin" ] && OLLAMA_EXE="$OLLAMA_DIR/ollama"
+if [ "$PLATFORM" = "linux" ] && [ -x "$OLLAMA_DIR/bin/ollama" ] && [ ! -x "$OLLAMA_EXE" ]; then
+    OLLAMA_EXE="$OLLAMA_DIR/bin/ollama"
+fi
 
 echo ""
 echo -e "${CYAN}=========================================================${RESET}"
@@ -181,25 +202,35 @@ if [ -x "$OLLAMA_EXE" ]; then
     echo -e "      ${GREEN}Engine already installed!${RESET}"
 else
     echo -e "      ${YELLOW}Downloading Ollama Engine ($PLATFORM)...${RESET}"
-    curl -L "$OLLAMA_URL" -o "$OLLAMA_DIR/ollama.$OLLAMA_EXT"
-    if [ -f "$OLLAMA_DIR/ollama.$OLLAMA_EXT" ]; then
-        echo -e "      ${YELLOW}Extracting...${RESET}"
-        tar -xf "$OLLAMA_DIR/ollama.$OLLAMA_EXT" -C "$OLLAMA_DIR" 2>/dev/null
-        rm -f "$OLLAMA_DIR/ollama.$OLLAMA_EXT"
-        
-        # If it extracts as bin/ollama, move it
-        if [ -f "$OLLAMA_DIR/bin/ollama" ]; then
-            mv "$OLLAMA_DIR/bin/ollama" "$OLLAMA_EXE"
-            rm -rf "$OLLAMA_DIR/bin"
-        fi
-        
-        chmod +x "$OLLAMA_EXE"
-        [ "$PLATFORM" = "darwin" ] && xattr -d com.apple.quarantine "$OLLAMA_EXE" 2>/dev/null || true
-        echo -e "      ${GREEN}Engine Installed successfully!${RESET}"
-    else
+    OLLAMA_ARCHIVE="$OLLAMA_DIR/ollama.$OLLAMA_EXT"
+    if ! curl -fL "$OLLAMA_URL" -o "$OLLAMA_ARCHIVE"; then
         echo -e "      ${RED}ERROR: Failed to download engine!${RESET}"
+        rm -f "$OLLAMA_ARCHIVE"
         exit 1
     fi
+    echo -e "      ${YELLOW}Extracting...${RESET}"
+    if ! extract_ollama_archive "$OLLAMA_ARCHIVE" "$OLLAMA_DIR"; then
+        echo -e "      ${RED}ERROR: Failed to extract the Ollama engine archive.${RESET}"
+        rm -f "$OLLAMA_ARCHIVE"
+        exit 1
+    fi
+    rm -f "$OLLAMA_ARCHIVE"
+
+    if [ "$PLATFORM" = "linux" ] && [ -x "$OLLAMA_DIR/bin/ollama" ]; then
+        # Keep the official bin/ + lib/ layout so the binary finds its libraries.
+        OLLAMA_EXE="$OLLAMA_DIR/bin/ollama"
+    elif [ -f "$OLLAMA_DIR/bin/ollama" ]; then
+        mv "$OLLAMA_DIR/bin/ollama" "$OLLAMA_EXE"
+        rm -rf "$OLLAMA_DIR/bin"
+    fi
+
+    if [ ! -f "$OLLAMA_EXE" ]; then
+        echo -e "      ${RED}ERROR: The Ollama engine binary was not found after extraction.${RESET}"
+        exit 1
+    fi
+    chmod +x "$OLLAMA_EXE"
+    [ "$PLATFORM" = "darwin" ] && xattr -d com.apple.quarantine "$OLLAMA_EXE" 2>/dev/null || true
+    echo -e "      ${GREEN}Engine Installed successfully!${RESET}"
 fi
 
 echo -e "\n${YELLOW}[4/4] Pulling Models via Ollama (Guarantees Tool Support)...${RESET}"

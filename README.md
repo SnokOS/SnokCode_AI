@@ -5,7 +5,7 @@
 > **Build The Future With SnokOS.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](SnokCode/LICENSE)
-[![Version](https://img.shields.io/badge/version-6.1.0-3B6EF5.svg)](SnokCode/package.json)
+[![Version](https://img.shields.io/badge/version-6.2.0-3B6EF5.svg)](SnokCode/package.json)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933.svg)](https://nodejs.org/)
 [![Made by SnokOS](https://img.shields.io/badge/made%20by-SnokOS-3B6EF5.svg)](https://snokos.github.io/SnokOS/)
@@ -22,6 +22,7 @@
 
 - [Overview](#overview)
 - [Gallery](#gallery)
+- [What's New in 6.2](#whats-new-in-62)
 - [What's New in 6.1](#whats-new-in-61)
 - [Key Features](#key-features)
 - [Supported Providers](#supported-providers)
@@ -30,6 +31,10 @@
 - [AI Providers, Accounts & Models](#ai-providers-accounts--models)
 - [Auto:FREE](#autofree)
 - [Sessions, Favorites & Sub-Conversations](#sessions-favorites--sub-conversations)
+- [Projects, Files & Navigation](#projects-files--navigation)
+- [Queued Messages](#queued-messages)
+- [Notifications & Sounds](#notifications--sounds)
+- [Media Preview & Image Editor](#media-preview--image-editor)
 - [Appearance](#appearance)
 - [Local Models & Downloads](#local-models--downloads)
 - [Version Management & Updates](#version-management--updates)
@@ -76,6 +81,19 @@ Everything stays inside the project folder:
 
 ---
 
+## What's New in 6.2
+
+- **Queued messages while the agent works** — type a follow-up while a turn is running and it waits in a compact **Queued Messages** panel above the composer. Each item has **Send now**, **Edit**, and **Delete** actions, and the queue sends automatically when the agent finishes.
+- **Notification sounds for every state** — short musical cues synthesized locally for start, success, failure, stop, interruption, timeout, approval, question, warning, and info. Control sounds on/off, volume, display duration, and preview any state from **Settings → Notifications**.
+- **Upgraded media preview & image editor** — **Back** / **Forward** history (also `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`), live zoom slider with `+` / `−` / **Fit**, live size and delete controls for the selected shape or text, and a **Save edits** button, alongside crop, draw, text, rectangle, arrow, eraser, blur/mosaic, and rotate tools.
+- **Left-edge message quick-jump rail** — slim dots on the left edge of the conversation with a glowing active dot and a hover preview tooltip for jumping between your messages.
+- **Project actions** — the `+` button starts a new chat inside a project without stopping the current one; the `⋮` menu copies the project name, edits its display name, reveals it in the file manager, or deletes the project's dashboard sessions and attachments while keeping project files on disk.
+- **Drag & drop attachments** — drop files onto the composer with a visual overlay and the same size/count validation as the attachment picker.
+- **Composer & reliability upgrades** — deep thinking and effort controls, persistent Turbo mode, slash commands, web-search warning with continue/stop fallback, message copy/edit, resume, and clearer timeout handling.
+- **Launcher & local-model fixes** — launcher menu options 7 and 8 now run correctly, and local model setup falls back gracefully when `zstd` is unavailable.
+
+---
+
 ## What's New in 6.1
 
 - **Multiple Custom API endpoints & accounts** — save more than one account for the same provider, including multiple Custom API endpoints. Each account keeps its own credential, base URL, adapter settings, and model list.
@@ -99,7 +117,12 @@ Everything stays inside the project folder:
 | **Multi-Model Accounts** | Save and pick from multiple models per account in the composer |
 | **Auto:FREE** | Discovers free models from saved providers, ranks them, and fails over automatically |
 | **Portable Runtime** | Node.js, agent runtime, caches, settings, and app data stay in the project folder |
-| **Studio Dashboard** | Streaming chat, Markdown, code highlighting, tool timeline, approvals, attachments, context meter, and inspector |
+| **Studio Dashboard** | Streaming chat, Markdown, code highlighting, tool timeline, approvals, attachments, context meter, inspector, and top-right notifications |
+| **Queued Messages** | Queue follow-ups while the agent works; auto-send on completion or send now / edit / delete each item |
+| **Notifications & Sounds** | Per-state musical cues with enable/disable, volume, duration, and state preview in Settings |
+| **Media Editor** | Crop, draw, text, shapes, arrows, eraser, blur/mosaic, rotate, Back/Forward history, live zoom, element scaling, Save edits |
+| **Projects & Files** | Project menu (copy name, settings, reveal, delete keeping disk files), new chat in project, drag & drop attachments |
+| **Message Navigation** | Left-edge quick-jump dots with active glow and hover preview tooltips |
 | **Session Management** | Rename sessions, favorites with a star, sub-conversation folders, search, and delete |
 | **Project + Normal Chats** | Work inside a selected folder or start an agent conversation without attaching a project |
 | **Local Models** | Ollama, LM Studio, GGUF model files, hardware fit lights, Hugging Face & Ollama search, resumable downloads |
@@ -268,6 +291,49 @@ State is stored in `SnokCode/data/autofree.json`.
 - **Search** matches session titles and keeps ancestors/descendants visible.
 - **Delete** removes the dashboard transcript while retaining runtime session files.
 - **Shared native history** — GUI and terminal sessions use real runtime conversation IDs and can resume the same history.
+- **Message quick-jump rail** — slim dots on the left edge of the conversation let you jump to any of your messages; the active dot glows and hovering shows a preview tooltip.
+
+---
+
+## Projects, Files & Navigation
+
+- **Project `+` button** — starts a new chat inside the same project without stopping or replacing the current conversation.
+- **Project `⋮` menu** — **Copy Project Name**, **Project Settings** (custom display name), **Show in File Manager**, and **Delete Project**.
+- **Safe project deletion** — removes the project's dashboard sessions and attachments only; the project folder and its files stay untouched on disk.
+- **Drag & drop attachments** — drag files onto the composer to attach them, with a drop overlay and the same 10-file / 10 MB-per-file / 20 MB-total limits as the picker.
+- **Attachment previews** — image, video, audio, text, and generic file previews open in the media dialog; edited images can be attached back to the conversation.
+
+---
+
+## Queued Messages
+
+While the agent is working, the composer accepts follow-up text and queues it instead of interrupting the turn:
+
+- Queued items appear in a collapsible **Queued Messages** panel above the composer with a live count.
+- Each item has **Send now** (stops the current turn and sends immediately), **Edit** (moves the text back into the composer), and **Delete**.
+- When the agent finishes, the next queued message is sent automatically; queued messages are kept per session and survive switching chats.
+
+---
+
+## Notifications & Sounds
+
+Open **Settings → Notifications**:
+
+- **Top-right notifications** — enable or disable in-page notifications and choose how long they stay visible (1–60 seconds).
+- **Notification sounds** — short musical cues synthesized locally with Web Audio (no files or network) for each state: agent started, completed, failed, stopped, interrupted, timed out, approval needed, question, warning, and general info.
+- **Volume & preview** — turn sounds on or off, adjust volume from 0% to 100%, and preview any state's tone before relying on it.
+
+---
+
+## Media Preview & Image Editor
+
+Click any image attachment to open the media dialog:
+
+- **Tools** — select/crop, pen, text, rectangle, arrow, eraser, and blur/mosaic, with colour and brush-size controls.
+- **History** — **Back** and **Forward** buttons step through edits one at a time (`Ctrl+Z`, `Ctrl+Shift+Z`, or `Ctrl+Y`), with a 20-step history.
+- **Live view controls** — zoom out/in buttons, zoom slider (10%–500%), click the percentage to reset to 100%, and **Fit** to fit the image to the window.
+- **Selected element controls** — select a rectangle, arrow, or text element to scale it live with `−` / `+` or the slider (25%–300%) or delete it.
+- **Output** — **Save edits** downloads the edited PNG; **Use as attachment** replaces or adds the edited image to the composer; **Download** saves the original file for non-image attachments.
 
 ---
 
@@ -292,6 +358,7 @@ Open **System diagnostics**:
 - **Recommended models** — one-click downloads for ready-made local models.
 - **Search & download** — search Hugging Face and the Ollama library, choose a quantization, and download with resume support.
 - **Download tray** — exact percentage, progress bar, pause/resume/cancel, and clear failure reasons.
+- **Setup resilience** — the local-model setup script falls back gracefully when `zstd` is not installed on the system.
 
 ---
 

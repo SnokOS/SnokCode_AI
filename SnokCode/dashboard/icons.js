@@ -16,7 +16,26 @@ const paths={
  brain:'<path d="M9.5 4.5A3 3 0 0 0 6.5 7.5a2.8 2.8 0 0 0-1.5 5 2.8 2.8 0 0 0 2 4.5A2.8 2.8 0 0 0 9.5 20V4.5Zm5 0a3 3 0 0 1 3 3 2.8 2.8 0 0 1 1.5 5 2.8 2.8 0 0 1-2 4.5 2.8 2.8 0 0 1-2.5 3V4.5Z"/><path d="M9.5 9.5c1 .2 1.5 .8 1.8 1.8M14.5 9.5c-1 .2-1.5 .8-1.8 1.8M9.5 15c1-.2 1.5-.8 1.8-1.8M14.5 15c-1-.2-1.5-.8-1.8-1.8"/>',
  gauge:'<path d="M4 15a8 8 0 1 1 16 0"/><path d="m12 15 4-5"/><circle cx="12" cy="15" r="1.5"/>',
  bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/>',
- zap:'<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>'
+ zap:'<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
+ more:'<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>',
+ image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/>',
+ video:'<rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-2v8l-4-2"/>',
+ file:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6"/>',
+ pen:'<path d="M4 20h4l10-10-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
+ text:'<path d="M5 6V4h14v2M12 4v16m-3 0h6"/>',
+ crop:'<path d="M6 2v16a2 2 0 0 0 2 2h14M2 6h16a2 2 0 0 1 2 2v14"/>',
+ eraser:'<path d="m7 21-4-4 10-10 4 4-10 10H7Z"/><path d="m11 7 4 4M7 21h14"/>',
+ arrow:'<path d="M5 19 19 5M19 5h-8m8 0v8"/>',
+ square:'<rect x="4" y="4" width="16" height="16" rx="2"/>',
+ upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/>',
+ rotate:'<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/>',
+ blur:'<circle cx="7" cy="8" r="2.2"/><circle cx="14" cy="6" r="1.6"/><circle cx="17" cy="13" r="2.4"/><circle cx="9" cy="15" r="2.8"/><circle cx="15" cy="19" r="1.4"/><circle cx="5" cy="19" r="1.2"/>',
+ minus:'<path d="M5 12h14"/>',
+ redo:'<path d="M20 4v6h-6M20 10a8 8 0 1 0 0 8"/>',
+ save:'<path d="M5 3h11l3 3v15H5V3Z"/><path d="M8 3v6h7V3M8 21v-7h8v7"/>',
+ 'zoom-in':'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4M10.5 8v5m-2.5-2.5h5"/>',
+ 'zoom-out':'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4M8 10.5h5"/>',
+ fit:'<path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/>'
 };
 export const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.circle}</svg>`;
 export function hydrateIcons(root=document){root.querySelectorAll('[data-icon]').forEach(el=>{el.innerHTML=icon(el.dataset.icon);});}

@@ -9,6 +9,7 @@ const PERMISSION_MODES = ['default', 'acceptEdits', 'bypassPermissions'];
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const SEARCH_ENGINES = ['auto', 'anthropic', 'openrouter', 'exa', 'duckduckgo', 'searxng'];
 export const DEFAULT_NOTIFICATION_DURATION_MS = 5000;
+export const DEFAULT_NOTIFICATION_VOLUME = 70;
 
 export function writeJSON(path, value) {
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -210,6 +211,7 @@ export function publicPreferences(config = readConfig()) {
   const raw = config?.preferences && typeof config.preferences === 'object' && !Array.isArray(config.preferences) ? config.preferences : {};
   const engine = String(raw.webSearchEngine || '').toLowerCase();
   const duration = Number(raw.notificationDurationMs);
+  const volume = Number(raw.notificationVolume);
   return {
     ...raw,
     permissionMode: PERMISSION_MODES.includes(raw.permissionMode) ? raw.permissionMode : 'default',
@@ -220,7 +222,9 @@ export function publicPreferences(config = readConfig()) {
     exaApiKey: '',
     hasExaKey: typeof raw.exaApiKey === 'string' && raw.exaApiKey.length > 0,
     notificationsEnabled: raw.notificationsEnabled !== false,
-    notificationDurationMs: Number.isSafeInteger(duration) && duration >= 1000 && duration <= 60000 ? duration : DEFAULT_NOTIFICATION_DURATION_MS
+    notificationDurationMs: Number.isSafeInteger(duration) && duration >= 1000 && duration <= 60000 ? duration : DEFAULT_NOTIFICATION_DURATION_MS,
+    notificationSoundsEnabled: raw.notificationSoundsEnabled !== false,
+    notificationVolume: Number.isSafeInteger(volume) && volume >= 0 && volume <= 100 ? volume : DEFAULT_NOTIFICATION_VOLUME
   };
 }
 export function savePreferences(patch = {}) {
@@ -271,6 +275,15 @@ export function savePreferences(patch = {}) {
     const ms = Number(patch.notificationDurationMs);
     if (!Number.isSafeInteger(ms) || ms < 1000 || ms > 60000) throw new Error('Notification duration must be between 1 and 60 seconds');
     current.notificationDurationMs = ms;
+  }
+  if (patch.notificationSoundsEnabled !== undefined) {
+    if (typeof patch.notificationSoundsEnabled !== 'boolean') throw new Error('Notification sound preference must be true or false');
+    current.notificationSoundsEnabled = patch.notificationSoundsEnabled;
+  }
+  if (patch.notificationVolume !== undefined) {
+    const volume = Number(patch.notificationVolume);
+    if (!Number.isSafeInteger(volume) || volume < 0 || volume > 100) throw new Error('Notification volume must be between 0 and 100');
+    current.notificationVolume = volume;
   }
   config.preferences = current;
   mkdirSync(DATA, { recursive: true, mode: 0o700 });

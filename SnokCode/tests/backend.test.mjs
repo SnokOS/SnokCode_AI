@@ -32,7 +32,7 @@ test('every provider preset is well formed and safe configuration round trips',(
   assert.equal(activateProfile('openrouter').active,'openrouter');assert.throws(()=>activateProfile('gemini'),/Configure/);saveProfile(profile);
 });
 test('permission, thinking and effort preferences persist across restarts',()=>{
-  const defaults={webSearchEngine:'auto',searxngUrl:'',exaApiKey:'',hasExaKey:false,notificationsEnabled:true,notificationDurationMs:5000};
+  const defaults={webSearchEngine:'auto',searxngUrl:'',exaApiKey:'',hasExaKey:false,notificationsEnabled:true,notificationDurationMs:5000,notificationSoundsEnabled:true,notificationVolume:70};
   const saved=savePreferences({permissionMode:'bypassPermissions',thinking:true,effort:'high'});
   assert.deepEqual(saved.preferences,{permissionMode:'bypassPermissions',thinking:true,effort:'high',...defaults});
   assert.deepEqual(publicPreferences(),{permissionMode:'bypassPermissions',thinking:true,effort:'high',...defaults});
@@ -47,15 +47,20 @@ test('permission, thinking and effort preferences persist across restarts',()=>{
   assert.throws(()=>savePreferences({notificationsEnabled:'yes'}),/Notification/);
   assert.throws(()=>savePreferences({notificationDurationMs:200}),/duration/);
   assert.throws(()=>savePreferences({notificationDurationMs:90000}),/duration/);
-  const updated=savePreferences({webSearchEngine:'searxng',searxngUrl:'https://searx.be/',exaApiKey:'exa-secret',notificationsEnabled:false,notificationDurationMs:8000});
+  assert.throws(()=>savePreferences({notificationSoundsEnabled:'yes'}),/sound/i);
+  assert.throws(()=>savePreferences({notificationVolume:-1}),/volume/i);
+  assert.throws(()=>savePreferences({notificationVolume:101}),/volume/i);
+  const updated=savePreferences({webSearchEngine:'searxng',searxngUrl:'https://searx.be/',exaApiKey:'exa-secret',notificationsEnabled:false,notificationDurationMs:8000,notificationSoundsEnabled:false,notificationVolume:35});
   assert.equal(updated.preferences.webSearchEngine,'searxng');
   assert.equal(updated.preferences.searxngUrl,'https://searx.be');
   assert.equal(updated.preferences.exaApiKey,'');
   assert.equal(updated.preferences.hasExaKey,true);
   assert.equal(updated.preferences.notificationsEnabled,false);
   assert.equal(updated.preferences.notificationDurationMs,8000);
+  assert.equal(updated.preferences.notificationSoundsEnabled,false);
+  assert.equal(updated.preferences.notificationVolume,35);
   assert.equal(readConfig().preferences.exaApiKey,'exa-secret');
-  savePreferences({permissionMode:'default',thinking:false,effort:'medium',webSearchEngine:'auto',searxngUrl:'',clearExaKey:true,notificationsEnabled:true,notificationDurationMs:5000});
+  savePreferences({permissionMode:'default',thinking:false,effort:'medium',webSearchEngine:'auto',searxngUrl:'',clearExaKey:true,notificationsEnabled:true,notificationDurationMs:5000,notificationSoundsEnabled:true,notificationVolume:70});
   assert.deepEqual(publicPreferences(),{permissionMode:'default',thinking:false,effort:'medium',...defaults});
 });
 test('legacy config parsing handles CRLF and keeps equal signs',()=>{
@@ -117,7 +122,7 @@ test('dashboard blocks unauthenticated, cross-origin and rebinding requests',asy
   const rebinding=await new Promise((resolve,reject)=>{const req=request(`${app.origin}/api/config`,{headers:{'X-Portable-Token':app.token,Host:'evil.example'}},res=>{res.resume();resolve(res.statusCode);});req.on('error',reject);req.end();});assert.equal(rebinding,403);
   const response=await fetch(`${app.origin}/api/config`,{headers:{'X-Portable-Token':app.token}});assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/test-secret-not-real/);
   const prefsPost=await fetch(`${app.origin}/api/preferences`,{method:'POST',headers:{'X-Portable-Token':app.token,'Content-Type':'application/json'},body:JSON.stringify({permissionMode:'bypassPermissions',thinking:true,effort:'high'})});
-  assert.equal(prefsPost.status,200);assert.deepEqual((await prefsPost.json()).preferences,{permissionMode:'bypassPermissions',thinking:true,effort:'high',webSearchEngine:'auto',searxngUrl:'',exaApiKey:'',hasExaKey:false,notificationsEnabled:true,notificationDurationMs:5000});
+  assert.equal(prefsPost.status,200);assert.deepEqual((await prefsPost.json()).preferences,{permissionMode:'bypassPermissions',thinking:true,effort:'high',webSearchEngine:'auto',searxngUrl:'',exaApiKey:'',hasExaKey:false,notificationsEnabled:true,notificationDurationMs:5000,notificationSoundsEnabled:true,notificationVolume:70});
   const boot=await (await fetch(`${app.origin}/api/bootstrap`,{headers:{'X-Portable-Token':app.token}})).json();
   assert.equal(boot.config.preferences.permissionMode,'bypassPermissions');assert.equal(boot.config.preferences.thinking,true);assert.equal(boot.config.preferences.effort,'high');
   savePreferences({permissionMode:'default',thinking:false,effort:'medium'});

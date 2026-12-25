@@ -36,11 +36,18 @@ test('composer exposes deep thinking and effort controls, and Turbo replaces Unr
   assert.match(css,/\.thinking-step\.streaming/);
 });
 test('composer exposes slash commands, web-search warning, resume, notifications and message actions',()=>{
-  for(const id of ['capability-warning','capability-warning-text','capability-warning-continue','capability-warning-stop','slash-menu','resume','notifications','notifications-card','notifications-enabled','notification-duration','notifications-test','web-search-card','search-engine','searxng-url','exa-key','save-search','test-search','search-results'])assert.ok(html.includes(`id="${id}"`),id);
+  for(const id of ['capability-warning','capability-warning-text','capability-warning-continue','capability-warning-stop','slash-menu','resume','notifications','notifications-card','notifications-enabled','notification-duration','notifications-test','notification-sounds-enabled','notification-volume','notification-volume-label','notification-sound-test','notification-sound-preview','message-nav-tip','web-search-card','search-engine','searxng-url','exa-key','save-search','test-search','search-results'])assert.ok(html.includes(`id="${id}"`),id);
   assert.match(js,/SLASH_COMMANDS/);assert.match(js,/web_search_warning/);assert.match(js,/startEditUserMessage/);assert.match(js,/resumeRun/);
-  assert.match(js,/skipUserMessage:true/);assert.match(js,/message-actions/);
-  assert.match(css,/\.capability-warning\{/);assert.match(css,/\.slash-menu\{/);assert.match(css,/\.notifications\{/);assert.match(css,/@keyframes notification-timer/);assert.match(css,/\.message-actions\{/);assert.match(css,/\.resume-btn\{/);
+  assert.match(js,/skipUserMessage:true/);assert.match(js,/message-actions/);assert.match(js,/playNotificationSound/);assert.match(js,/SOUND_CUES/);
+  assert.match(css,/\.capability-warning\{/);assert.match(css,/\.slash-menu\{/);assert.match(css,/\.notifications\{/);assert.match(css,/@keyframes notification-timer/);assert.match(css,/\.message-actions\{/);assert.match(css,/\.resume-btn\{/);assert.match(css,/\.message-nav-tip\{/);
   assert.match(icons,/bell:/);
+});
+test('drag and drop, project actions, message jump dots, attachment previews and image editor exist',()=>{
+  for(const id of ['drop-overlay','message-nav','project-menu','media-dialog','media-toolbar','media-viewbar','media-canvas-wrap','media-canvas','media-overlay','media-video','media-text','media-file','media-color','media-size','media-text-input','media-crop','media-rotate','media-undo','media-redo','media-clear','media-download','media-attach','media-save','media-zoom-out','media-zoom-range','media-zoom-label','media-zoom-in','media-zoom-fit','media-object-control','media-object-smaller','media-object-scale','media-object-scale-label','media-object-larger','media-delete-object','queued-messages','queued-list','queued-count','queued-toggle','media-close'])assert.ok(html.includes(`id="${id}"`),id);
+  for(const tool of ['select','pen','text','rect','arrow','eraser','blur'])assert.ok(html.includes(`data-media-tool="${tool}"`),tool);
+  for(const name of ['more','image','video','file','pen','text','crop','eraser','arrow','square','upload','rotate','blur','minus','redo','save','zoom-in','zoom-out','fit'])assert.match(icons,new RegExp(`['"]?${name}['"]?\\s*:`),name);
+  assert.match(js,/addAttachmentFiles/);assert.match(js,/openMediaViewer/);assert.match(js,/mediaRotate/);assert.match(js,/mediaRedo/);assert.match(js,/compositeCanvas/);assert.match(js,/fitMediaZoom/);assert.match(js,/pixelate/);assert.match(js,/queueMessage/);assert.match(js,/renderQueuedMessages/);assert.match(js,/sendQueuedNow/);assert.match(js,/data-project-new/);assert.match(js,/projectDisplayName/);
+  assert.match(css,/\.drop-overlay\{/);assert.match(css,/\.message-nav\{/);assert.match(css,/\.project-menu\{/);assert.match(css,/\.media-dialog\{/);assert.match(css,/\.media-viewbar\{/);assert.match(css,/\.attachment-preview\{/);assert.match(css,/\.queued-messages\{/);assert.match(css,/\.queued-item\{/);
 });
 test('the root of the project holds only the launchers and the markdown files; everything else is in SnokCode', () => {
   const root = new URL('../../', import.meta.url);

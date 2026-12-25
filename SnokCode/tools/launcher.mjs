@@ -14,8 +14,13 @@ import { applyUpdate, checkForUpdate } from '../lib/updates.mjs';
 
 async function main() {
   let [command, ...args] = process.argv.slice(2);
-  if (command === '--quick') command = 'cli';
-  if (command === '--offline') command = 'cli';
+  if (command === '--quick' || command === '--offline') command = 'cli';
+  if (!command) {
+    console.log(`\n  ${APP_TITLE.toUpperCase()}\n  Official Snok Code AI · Your choice of model\n\n  1  Open studio dashboard\n  2  Launch Snok Code AI terminal\n  3  Configure providers\n  4  Set up local models\n  5  Repair / update pinned runtime\n  6  Roll back runtime\n  7  Check for app updates (SnokOS/SnokCode_AI)\n  8  Download & apply app update\n`);
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = (await rl.question('Choose [1]: ')).trim(); rl.close();
+    command = ({ '1': 'dashboard', '2': 'cli', '3': 'dashboard', '4': 'local-setup', '5': 'update', '6': 'rollback', '7': 'check-update', '8': 'app-update' })[answer] || 'dashboard';
+  }
   if (command === 'install' || command === 'update') return console.log(await installRuntime({ onOutput: s => process.stdout.write(s) }));
   if (command === 'rollback') return rollbackRuntime();
   if (command === 'status') return console.log(JSON.stringify(await runtimeStatus(), null, 2));
@@ -26,24 +31,17 @@ async function main() {
     saveProfile({provider:'ollama',auth:'api',baseUrl:PROVIDERS.ollama.baseUrl,key:'',model:args[0]});
     return console.log(`Ollama profile configured for ${args[0]}. Start its server in System before launching a session.`);
   }
+  if (command === 'local-setup') {
+    const windows = process.platform === 'win32';
+    return run(windows ? 'powershell.exe' : 'bash', windows ? ['-NoProfile','-ExecutionPolicy','Bypass','-File',join(ROOT,'tools/setup_local_models.ps1')] : [join(ROOT,'tools/setup_local_models.sh')], { stdio: 'inherit', cwd: ROOT });
+  }
+  if (!['dashboard','cli','resume'].includes(command)) throw new Error('Commands: dashboard, cli, resume <session-id>, install, update, rollback, status, local-setup, check-update, app-update');
   let executable = executableAt();
   if (executable && isStubExecutable(executable)) {
     process.stdout.write('Repairing the portable Snok Code AI native executable...\n');
     if (!repairNativeBinary()) executable = null;
   }
   if (!executable) await installRuntime({ onOutput: s => process.stdout.write(s) });
-  if (!command) {
-    console.log(`\n  ${APP_TITLE.toUpperCase()}\n  Official Snok Code AI · Your choice of model\n\n  1  Open studio dashboard\n  2  Launch Snok Code AI terminal\n  3  Configure providers\n  4  Set up local models\n  5  Repair / update pinned runtime\n  6  Roll back runtime\n  7  Check for app updates (SnokOS/SnokCode_AI)\n  8  Download & apply app update\n`);
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const answer = await rl.question('Choose [1]: '); rl.close();
-    command = ({ '2': 'cli', '3': 'dashboard', '4': 'local-setup', '5': 'update', '6': 'rollback', '7': 'check-update', '8': 'app-update' })[answer] || 'dashboard';
-  }
-  if (command === 'update') return installRuntime({ onOutput: s => process.stdout.write(s) });
-  if (command === 'rollback') return rollbackRuntime();
-  if (command === 'local-setup') {
-    const windows = process.platform === 'win32';
-    return run(windows ? 'powershell.exe' : 'bash', windows ? ['-NoProfile','-ExecutionPolicy','Bypass','-File',join(ROOT,'tools/setup_local_models.ps1')] : [join(ROOT,'tools/setup_local_models.sh')], { stdio: 'inherit', cwd: ROOT });
-  }
   if (command === 'dashboard') {
     const { startDashboard } = await import('../dashboard/server.mjs');
     const dashboard = await startDashboard();
@@ -54,7 +52,6 @@ async function main() {
     }
     const stop = async () => { await dashboard.close(); process.exit(0); }; process.once('SIGINT',stop); process.once('SIGTERM',stop); return;
   }
-  if (!['cli','resume'].includes(command)) throw new Error('Commands: dashboard, cli, resume <session-id>, install, update, rollback, status, local-setup, check-update, app-update');
   let config = readConfig(); let profile = config.profiles[config.active];
   if (!profile) {
     if (!process.stdin.isTTY) throw new Error('Configure a provider in the dashboard first');

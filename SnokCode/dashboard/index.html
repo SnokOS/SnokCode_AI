@@ -45,10 +45,22 @@
         </div>
         <div class="transcript" id="transcript" aria-label="Conversation messages"></div>
       </div>
+      <nav id="message-nav" class="message-nav" aria-label="Jump to your messages" hidden></nav>
+      <div id="message-nav-tip" class="message-nav-tip" role="tooltip" hidden></div>
       <div class="composer-area">
         <div class="run-status" id="run-status" aria-live="polite"></div>
         <div class="composer-topline"><button type="button" class="composer-workspace" id="composer-workspace"><span data-icon="folder"></span><span id="workspace-name">Select workspace</span><span data-icon="chevron"></span></button></div>
+        <div id="queued-messages" class="queued-messages" hidden>
+          <button type="button" class="queued-head" id="queued-toggle" aria-expanded="true" aria-controls="queued-list">
+            <span class="queued-title">Queued Messages</span>
+            <span class="queued-count" id="queued-count">0</span>
+            <span class="queued-sub">Sends after agent finishes working</span>
+            <span class="queued-chevron" data-icon="chevron"></span>
+          </button>
+          <div id="queued-list" class="queued-list"></div>
+        </div>
         <form id="composer" class="composer">
+          <div id="drop-overlay" class="drop-overlay" aria-hidden="true" hidden><span data-icon="upload"></span><strong>Drop files to attach</strong></div>
           <section id="composer-request" class="composer-request" aria-label="Agent request" hidden></section>
           <section id="capability-warning" class="capability-warning" role="alert" hidden><div class="capability-warning-copy"><span class="capability-warning-icon" data-icon="alert"></span><div><strong id="capability-warning-title">Web search unavailable</strong><p id="capability-warning-text"></p></div></div><div class="capability-warning-actions"><button type="button" id="capability-warning-continue" class="primary">Continue without search</button><button type="button" id="capability-warning-stop" class="secondary">Stop</button></div></section>
           <label class="sr-only" for="prompt">Message your coding agent</label>
@@ -113,7 +125,7 @@
       <details class="settings-card settings-disclosure"><summary><span data-icon="activity"></span><span><strong>Run inspector</strong><small>Current status, tool activity, and session details.</small></span><span class="disclosure-chevron" data-icon="chevron"></span></summary><div class="settings-content"><p class="muted">Open the live inspector when you want more detail about the current run.</p><div class="button-row"><button class="secondary" id="inspector-toggle" aria-expanded="false"><span data-icon="activity"></span>Open run inspector</button></div></div></details>
       <details class="settings-card settings-disclosure"><summary><span data-icon="pulse"></span><span><strong>System diagnostics</strong><small>Runtime health, local models, and logs.</small></span><span class="disclosure-chevron" data-icon="chevron"></span></summary><div class="settings-content"><p class="muted">Inspect the bundled runtime, manage local models, and view redacted logs.</p><div class="button-row"><button class="secondary" id="settings-system"><span data-icon="pulse"></span>Open system diagnostics</button></div></div></details>
       <details class="settings-card settings-disclosure" id="skills-card"><summary><span data-icon="layers"></span><span><strong>Skills</strong><small id="skills-summary">Turn agent skills on or off.</small></span><span class="disclosure-chevron" data-icon="chevron"></span></summary><div class="settings-content"><p class="muted">Enabled skills are offered to the agent and used automatically when a request matches. Changes apply from the next message. To add your own, put a folder containing a SKILL.md inside <code>data/skills</code>.</p><div id="skills-list" class="skills-list"></div><div id="skills-status" class="form-message" role="status"></div></div></details>
-      <details class="settings-card settings-disclosure" id="notifications-card"><summary><span data-icon="bell"></span><span><strong>Notifications</strong><small id="notifications-preview">Show a notification when the agent finishes, stops, times out, or asks a question.</small></span><span class="disclosure-chevron" data-icon="chevron"></span></summary><div class="settings-content"><p class="muted">A small notification appears at the top-right of the screen when the agent completes the project, stops for any reason, times out, or needs your input. It disappears automatically after the duration below.</p><label class="switch-row"><input type="checkbox" id="notifications-enabled" checked><span>Show top-right notifications</span></label><div class="field"><label for="notification-duration">Display duration <span class="muted">(seconds)</span></label><input id="notification-duration" type="number" min="1" max="60" step="1" value="5"><small>How long each notification stays visible before it disappears (1–60 seconds).</small></div><div class="button-row"><button class="secondary" type="button" id="notifications-test"><span data-icon="bell"></span>Preview notification</button></div><div class="form-message" id="notifications-status" role="status"></div></div></details>
+      <details class="settings-card settings-disclosure" id="notifications-card"><summary><span data-icon="bell"></span><span><strong>Notifications</strong><small id="notifications-preview">Show a notification when the agent finishes, stops, times out, or asks a question.</small></span><span class="disclosure-chevron" data-icon="chevron"></span></summary><div class="settings-content"><p class="muted">A small notification appears at the top-right of the screen when the agent completes the project, stops for any reason, times out, or needs your input. It disappears automatically after the duration below.</p><label class="switch-row"><input type="checkbox" id="notifications-enabled" checked><span>Show top-right notifications</span></label><div class="field"><label for="notification-duration">Display duration <span class="muted">(seconds)</span></label><input id="notification-duration" type="number" min="1" max="60" step="1" value="5"><small>How long each notification stays visible before it disappears (1–60 seconds).</small></div><label class="switch-row"><input type="checkbox" id="notification-sounds-enabled" checked><span>Play a short musical tone with notifications</span></label><div class="field"><label for="notification-volume">Sound volume <span class="muted" id="notification-volume-label">70%</span></label><input id="notification-volume" type="range" min="0" max="100" step="5" value="70"><small>Each state has its own short tone: success, error, stop, timeout, approval, question, and more.</small></div><div class="field"><label for="notification-sound-test">Preview a state sound</label><div class="inline-form"><select id="notification-sound-test" aria-label="Sound to preview"><option value="success">Completed successfully</option><option value="error">Failed</option><option value="cancelled">Stopped</option><option value="interrupted">Interrupted</option><option value="timeout">Timed out</option><option value="approval">Approval needed</option><option value="question">Waiting for your answer</option><option value="warning">Warning</option><option value="info">Notification</option><option value="start">Agent started</option></select><button type="button" class="secondary" id="notification-sound-preview"><span data-icon="play"></span>Play sound</button></div></div><div class="button-row"><button class="secondary" type="button" id="notifications-test"><span data-icon="bell"></span>Preview notification</button></div><div class="form-message" id="notifications-status" role="status"></div></div></details>
       <details class="settings-card settings-disclosure" id="web-search-card"><summary><span data-icon="globe"></span><span><strong>Web search</strong><small id="web-search-summary">Free search for every free and paid model.</small></span><span class="disclosure-chevron" data-icon="chevron"></span></summary><div class="settings-content"><p class="muted">Choose the search engine. <code>web_search_20250305</code> = Anthropic native, <code>openrouter:web_search</code> = OpenRouter native. <strong>Auto</strong> uses the provider's native search when available and otherwise falls back to free DuckDuckGo / SearXNG search (zero search cost).</p><div class="field"><label for="search-engine">Search engine</label><select id="search-engine"><option value="auto">Auto (native if available, otherwise free search)</option><option value="anthropic">web_search_20250305 · Anthropic</option><option value="openrouter">openrouter:web_search · OpenRouter</option><option value="duckduckgo">DuckDuckGo · free, no API key</option><option value="searxng">SearXNG · free, self-hosted or public</option><option value="exa">Exa · API key</option></select><small>Free engines inject search results into the model context, so they work with every free and paid model.</small></div><div class="field" id="searxng-field" hidden><label for="searxng-url">SearXNG URL</label><input id="searxng-url" type="url" placeholder="https://searx.be" autocomplete="off"><small>Leave blank to use the default public instance. HTTP is only allowed for localhost.</small></div><div class="field" id="exa-field" hidden><label for="exa-key">Exa API key <span class="muted" id="exa-key-state"></span></label><input id="exa-key" type="password" autocomplete="new-password" placeholder="Enter your Exa API key"><small>Optional. Stored locally and never shown in logs.</small></div><div class="button-row"><button class="primary" type="button" id="save-search"><span data-icon="check"></span>Save search settings</button><button class="secondary" type="button" id="test-search"><span data-icon="search"></span>Test search</button></div><div class="form-message" id="search-status" role="status"></div><div id="search-results" class="search-test-results"></div></div></details>
       <details class="settings-card settings-disclosure" id="team-card"><summary><span data-icon="layers"></span><span><strong>Snok Agent AI Team</strong><small>Under development · قيد التطوير</small></span><span class="disclosure-chevron" data-icon="chevron"></span></summary><div class="settings-content"><span class="tag dev-badge">Under development · قيد التطوير</span><p class="muted">A team of cooperating AI agents (planner, coder, reviewer) that split a large task between them is being built. Its settings will appear here when it is ready.</p></div></details>
       <details class="settings-card settings-disclosure"><summary><span data-icon="sun"></span><span><strong>Appearance</strong><small>Theme and visual preferences.</small></span><span class="disclosure-chevron" data-icon="chevron"></span></summary><div class="settings-content"><button class="secondary" id="settings-theme"><span data-icon="sun"></span>Switch dark / light</button><h3 class="settings-sub">Colour theme</h3><div class="palette-grid" id="palette-grid" role="radiogroup" aria-label="Colour theme"></div><div class="accent-row"><label for="accent-color">Accent colour</label><input type="color" id="accent-color" value="#6073ff"><button class="text-btn" id="accent-reset" type="button">Reset to theme</button></div></div></details>
@@ -138,5 +150,61 @@
 <div id="notifications" class="notifications" aria-live="polite" aria-atomic="false"></div>
 <dialog id="dialog"><form method="dialog" id="dialog-form"><div class="dialog-heading"><h2 id="dialog-title"></h2><button type="button" class="icon-btn" id="dialog-close" aria-label="Close dialog"><span data-icon="close"></span></button></div><div id="dialog-content"></div><div class="dialog-actions"><button type="button" class="secondary" id="dialog-cancel">Cancel</button><button type="submit" class="primary" id="dialog-confirm">Continue</button></div></form></dialog>
   <div id="download-tray" aria-live="polite"></div>
+  <div id="project-menu" class="project-menu" role="menu" hidden></div>
+  <dialog id="media-dialog" class="media-dialog" aria-labelledby="media-title">
+    <div class="media-dialog-head">
+      <div class="media-dialog-titles"><h2 id="media-title">Attachment</h2><small id="media-meta"></small></div>
+      <button type="button" class="icon-btn" id="media-close" aria-label="Close preview" title="Close preview"><span data-icon="close"></span></button>
+    </div>
+    <div class="media-toolbar" id="media-toolbar" role="toolbar" aria-label="Image editing tools" hidden>
+      <div class="media-tools" role="group" aria-label="Tools">
+        <button type="button" class="media-tool active" data-media-tool="select" title="Select area / crop" aria-label="Select area"><span data-icon="crop"></span></button>
+        <button type="button" class="media-tool" data-media-tool="pen" title="Draw" aria-label="Draw"><span data-icon="pen"></span></button>
+        <button type="button" class="media-tool" data-media-tool="text" title="Add text" aria-label="Add text"><span data-icon="text"></span></button>
+        <button type="button" class="media-tool" data-media-tool="rect" title="Rectangle" aria-label="Rectangle"><span data-icon="square"></span></button>
+        <button type="button" class="media-tool" data-media-tool="arrow" title="Arrow" aria-label="Arrow"><span data-icon="arrow"></span></button>
+        <button type="button" class="media-tool" data-media-tool="eraser" title="Eraser" aria-label="Eraser"><span data-icon="eraser"></span></button>
+        <button type="button" class="media-tool" data-media-tool="blur" title="Blur / mosaic" aria-label="Blur or mosaic"><span data-icon="blur"></span></button>
+      </div>
+      <div class="media-tool-options">
+        <label class="media-color-label" title="Drawing colour"><input type="color" id="media-color" value="#ff4d4f" aria-label="Drawing colour"></label>
+        <label class="media-size-label" title="Brush size"><input type="range" id="media-size" min="1" max="32" value="4" aria-label="Brush size"></label>
+        <input type="text" id="media-text-input" placeholder="Text to add…" maxlength="120" aria-label="Text to add" hidden>
+        <button type="button" class="media-tool media-tool-action" id="media-crop" hidden><span data-icon="crop"></span>Apply crop</button>
+        <button type="button" class="media-tool media-tool-action" id="media-rotate" title="Rotate 90°" aria-label="Rotate 90 degrees"><span data-icon="rotate"></span></button>
+        <span class="media-tool-sep" aria-hidden="true"></span>
+        <button type="button" class="media-tool media-tool-action media-tool-label" id="media-undo" title="Go back one step (Ctrl+Z)" aria-label="Go back one step"><span data-icon="undo"></span><span>Back</span></button>
+        <button type="button" class="media-tool media-tool-action media-tool-label" id="media-redo" title="Go forward one step (Ctrl+Shift+Z)" aria-label="Go forward one step"><span data-icon="redo"></span><span>Forward</span></button>
+        <button type="button" class="media-tool media-tool-action" id="media-clear" title="Reset image" aria-label="Reset image"><span data-icon="refresh"></span></button>
+      </div>
+    </div>
+    <div class="media-viewbar" id="media-viewbar" role="group" aria-label="Zoom and selected element controls" hidden>
+      <div class="media-zoom" role="group" aria-label="Zoom">
+        <button type="button" class="media-tool" id="media-zoom-out" title="Zoom out" aria-label="Zoom out"><span data-icon="zoom-out"></span></button>
+        <input type="range" id="media-zoom-range" min="10" max="500" step="5" value="100" aria-label="Zoom level">
+        <span id="media-zoom-label" class="media-zoom-label" title="Click to reset zoom to 100%">100%</span>
+        <button type="button" class="media-tool" id="media-zoom-in" title="Zoom in" aria-label="Zoom in"><span data-icon="zoom-in"></span></button>
+        <button type="button" class="media-tool media-tool-action media-tool-label" id="media-zoom-fit" title="Fit image to the window" aria-label="Fit to window"><span data-icon="fit"></span><span>Fit</span></button>
+      </div>
+      <div class="media-object-control" id="media-object-control" hidden>
+        <span class="media-object-title">Selected element</span>
+        <button type="button" class="media-tool" id="media-object-smaller" title="Make selected element smaller" aria-label="Make selected element smaller"><span data-icon="minus"></span></button>
+        <input type="range" id="media-object-scale" min="25" max="300" step="5" value="100" aria-label="Selected element size">
+        <span id="media-object-scale-label" class="media-zoom-label">100%</span>
+        <button type="button" class="media-tool" id="media-object-larger" title="Make selected element larger" aria-label="Make selected element larger"><span data-icon="plus"></span></button>
+        <button type="button" class="media-tool media-tool-danger" id="media-delete-object" title="Delete selected element" aria-label="Delete selected element"><span data-icon="trash"></span></button>
+      </div>
+    </div>
+    <div class="media-stage" id="media-stage">
+      <div class="media-canvas-wrap" id="media-canvas-wrap" hidden><canvas id="media-canvas"></canvas><canvas id="media-overlay"></canvas></div>
+      <video id="media-video" controls playsinline hidden></video>
+      <pre id="media-text" class="media-text" hidden></pre>
+      <div id="media-file" class="media-file" hidden></div>
+    </div>
+    <div class="media-dialog-foot">
+      <span id="media-hint" class="media-hint"></span>
+      <div class="media-dialog-actions"><a id="media-download" class="secondary" download hidden>Download</a><button type="button" id="media-attach" class="secondary" hidden>Use as attachment</button><button type="button" id="media-save" class="primary" hidden><span data-icon="save"></span>Save edits</button></div>
+    </div>
+  </dialog>
 </body>
 </html>

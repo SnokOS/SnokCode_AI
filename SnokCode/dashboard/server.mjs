@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, statSync, appendFileSync, mkdirSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { readFileSync, existsSync, statSync, appendFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -26,10 +27,21 @@ import { openTerminal, snokTerminalCommand } from '../lib/terminal.mjs';
 import { basename } from 'node:path';
 import { sessionTranscript } from '../lib/transcript.mjs';
 import { pickWorkspace } from '../lib/workspace-picker.mjs';
-import { removeAttachments, resolveAttachments, saveAttachments } from '../lib/attachments.mjs';
+import { attachmentFile, removeAttachments, resolveAttachments, saveAttachments } from '../lib/attachments.mjs';
+import { projectSettings, setProjectSettings } from '../lib/projects.mjs';
 import { searchWeb, searchSettings } from '../lib/web-search.mjs';
 
-export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||3000),store=new SessionStore(),manager,token=randomBytes(32).toString('hex'),workspacePicker=pickWorkspace,connectionTester=testConnection,hf=huggingFace,modelFiles=modelFilesModule,autoFree=freeModule,hardware=detectHardware,sites=siteModule,terminal=openTerminal,updates=updateModule,downloads=new DownloadManager({headersFor:u=>{try{return new URL(u).hostname==='huggingface.co'&&process.env.HF_TOKEN?{Authorization:`Bearer ${process.env.HF_TOKEN}`}:{};}catch{return {};}}})}={}) {
+async function defaultRevealWorkspace(target){
+  const platform=process.platform;
+  const [bin,args]=platform==='darwin'?['open',[target]]:platform==='win32'?['explorer.exe',[target]]:['xdg-open',[target]];
+  await new Promise((resolve,reject)=>{
+    let child;
+    try{child=spawn(bin,args,{detached:true,stdio:'ignore'});}catch{return reject(new Error('Could not open the file manager'));}
+    child.once('error',()=>reject(new Error('Could not open the file manager. Is xdg-open installed?')));
+    child.once('spawn',()=>{child.unref();resolve();});
+  });
+}
+export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||3000),store=new SessionStore(),manager,token=randomBytes(32).toString('hex'),workspacePicker=pickWorkspace,connectionTester=testConnection,hf=huggingFace,modelFiles=modelFilesModule,autoFree=freeModule,hardware=detectHardware,sites=siteModule,terminal=openTerminal,updates=updateModule,downloads=new DownloadManager({headersFor:u=>{try{return new URL(u).hostname==='huggingface.co'&&process.env.HF_TOKEN?{Authorization:`Bearer ${process.env.HF_TOKEN}`}:{};}catch{return {};}}}),revealWorkspace=defaultRevealWorkspace}={}) {
   store.recover(); manager ||= new AgentManager(store);
   mkdirSync(LOGS,{recursive:true});
   let origin; let maintenance=false; let restartRequired=false; const pulls=new Set();
@@ -54,7 +66,7 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
   };
   const server=createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Cache-Control','no-store');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const url=new URL(req.url,'http://127.0.0.1');
     try{
       // Reject DNS rebinding, cross-origin API access, and unauthenticated calls.
@@ -67,11 +79,37 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
         res.writeHead(200,{'Content-Type':{'.css':'text/css','.html':'text/html; charset=utf-8','.png':'image/png'}[extname(path)]||'text/javascript; charset=utf-8'});return res.end(readFileSync(path));
       }
       if(!url.pathname.startsWith('/api/'))return json(res,404,{error:'Not found'});
-      if(!validToken(req.headers['x-portable-token']))return json(res,401,{error:'Open the dashboard using the launch link in your terminal'});
+      const attachmentMatch=url.pathname.match(/^\/api\/sessions\/([a-f0-9-]+)\/attachments\/([a-f0-9-]{36})$/);
+      const authToken=req.headers['x-portable-token']||(req.method==='GET'&&attachmentMatch?url.searchParams.get('token'):null);
+      if(!validToken(authToken))return json(res,401,{error:'Open the dashboard using the launch link in your terminal'});
       if(!['GET','POST','DELETE'].includes(req.method))return json(res,405,{error:'Method not allowed'});
       if(req.method==='POST'&&!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
       const body=req.method==='POST'?await readBody(req,url.pathname.endsWith('/attachments')?28*1024*1024:4*1024*1024):{};
-      if(url.pathname==='/api/bootstrap'&&req.method==='GET'){const config=readConfig();store.syncNative(config,new Set(manager.runs.keys()));return json(res,200,{config:publicConfig(config),providers:PROVIDERS,adapterOptions:['builtin','external','responses'],externalAdapterAvailable:externalAdapterAvailable(),sessions:store.list(),runtime:await runtimeStatus(),workspace:ROOT,responseTimeoutMs:manager.responseTimeoutMs,app:APP,snok:SNOK});}
+      if(attachmentMatch&&req.method==='GET'){
+        const [,id,attachmentId]=attachmentMatch;
+        if(!store.get(id))return json(res,404,{error:'Session not found'});
+        const file=attachmentFile(id,attachmentId);
+        if(!file)return json(res,404,{error:'Attachment not found'});
+        const data=readFileSync(file.path),total=data.length;
+        const headers={'Content-Type':file.type||'application/octet-stream','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,'Accept-Ranges':'bytes','Cache-Control':'private, max-age=3600','Content-Security-Policy':'sandbox','X-Content-Type-Options':'nosniff'};
+        const range=req.headers.range;
+        if(range){
+          const m=/^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+          if(m){
+            let start=m[1]===''?null:Number(m[1]),end=m[2]===''?null:Number(m[2]);
+            if(start===null&&end!==null){start=Math.max(0,total-end);end=total-1;}
+            else{start=start??0;end=end===null?total-1:Math.min(end,total-1);}
+            if(Number.isFinite(start)&&Number.isFinite(end)&&start>=0&&start<=end&&start<total){
+              const chunk=data.subarray(start,end+1);
+              res.writeHead(206,{...headers,'Content-Range':`bytes ${start}-${end}/${total}`,'Content-Length':String(chunk.length)});
+              return res.end(chunk);
+            }
+            res.writeHead(416,{...headers,'Content-Range':`bytes */${total}`});return res.end();
+          }
+        }
+        res.writeHead(200,{...headers,'Content-Length':String(total)});return res.end(data);
+      }
+      if(url.pathname==='/api/bootstrap'&&req.method==='GET'){const config=readConfig();store.syncNative(config,new Set(manager.runs.keys()));return json(res,200,{config:publicConfig(config),providers:PROVIDERS,adapterOptions:['builtin','external','responses'],externalAdapterAvailable:externalAdapterAvailable(),sessions:store.list(),runtime:await runtimeStatus(),workspace:ROOT,responseTimeoutMs:manager.responseTimeoutMs,app:APP,snok:SNOK,projectSettings:projectSettings()});}
       if(url.pathname==='/api/about'&&req.method==='GET')return json(res,200,{app:APP,snok:SNOK,updateRepo:updateModule.UPDATE_REPO_URL});
       if(url.pathname==='/api/config'&&req.method==='GET')return json(res,200,publicConfig());
       if(url.pathname==='/api/preferences'&&req.method==='GET')return json(res,200,{preferences:publicPreferences(readConfig())});
@@ -118,6 +156,25 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
       }
       if(url.pathname==='/api/workspace/pick'&&req.method==='POST'){
         const workspace=await workspacePicker(body.initial||ROOT);return json(res,200,{workspace,cancelled:!workspace});
+      }
+      if(url.pathname==='/api/workspace/reveal'&&req.method==='POST'){
+        if(typeof body.workspace!=='string'||!body.workspace.trim())throw new Error('Choose a project folder first');
+        let target;try{target=realpathSync(body.workspace);}catch{throw new Error('That folder does not exist');}
+        if(!statSync(target).isDirectory())throw new Error('That path is not a folder');
+        await revealWorkspace(target);return json(res,200,{ok:true});
+      }
+      if(url.pathname==='/api/projects/settings'&&req.method==='GET')return json(res,200,{settings:projectSettings()});
+      if(url.pathname==='/api/projects/settings'&&req.method==='POST')return json(res,200,{ok:true,settings:setProjectSettings(body.workspace,body.name)});
+      if(url.pathname==='/api/projects/delete'&&req.method==='POST'){
+        if(typeof body.workspace!=='string'||!body.workspace.trim())throw new Error('Choose a project first');
+        const workspace=body.workspace,matches=store.list().filter(s=>!s.legacy&&!s.projectless&&s.workspace===workspace);
+        for(const s of matches){
+          if(manager.runs.has(s.id)){
+            try{await manager.cancel(s.id);const run=manager.runs.get(s.id);if(run?.promise)await run.promise.catch(()=>{});}catch{}
+          }
+          store.delete(s.id);removeAttachments(s.id);
+        }
+        return json(res,200,{ok:true,deleted:matches.length});
       }
       if(url.pathname==='/api/sessions'&&req.method==='GET'){store.syncNative(readConfig(),new Set(manager.runs.keys()));return json(res,200,{sessions:store.list(),legacy:store.legacy()});}
       if(url.pathname==='/api/sessions'&&req.method==='POST'){
