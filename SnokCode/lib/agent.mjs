@@ -9,8 +9,10 @@ import { startExternalAdapter } from './external-adapter.mjs';
 import { startResponsesAdapter } from './responses-adapter.mjs';
 import { startSearchProxy } from './search-proxy.mjs';
 import { searchSettings } from './web-search.mjs';
-import { profileFingerprint } from './sessions.mjs';
+import { profileFingerprint, sessionProfile } from './sessions.mjs';
 import { sessionTranscript, transcriptTypes } from './transcript.mjs';
+import { responseLanguageInstruction } from './language.mjs';
+export { sessionProfile };
 
 const EFFORT_LEVELS=['low','medium','high','xhigh','max'];
 const DEFAULT_RESPONSE_TIMEOUT_MS=15*60*1000;
@@ -41,14 +43,6 @@ function providerDiagnostic(message,session,run){
   if(!isOpaqueProviderError(detail))return detail;
   const code=String(message||'').match(/http\s+(\d{3})/i)?.[1];
   return `${provider} request${code?` returned HTTP ${code}`:' failed'} for model ${session.model}, but the endpoint provided no diagnostic details. The model may have rejected the request, exceeded its context limit, or lack full Snok Code AI tool support. Try a new chat, a larger tool-capable model, or another protocol adapter.`;
-}
-
-// Resolve the exact account/model a session uses. A session can pick any model saved in its profile's model list.
-export function sessionProfile(config, session) {
-  const base = config.profiles[session?.profileId || session?.provider] || config.profiles[session?.provider];
-  if (!base) return null;
-  if (session.model && session.model !== base.model && (!Array.isArray(base.models) || base.models.includes(session.model))) return { ...base, model: session.model };
-  return base;
 }
 
 // When a session moves to another provider its earlier turns are replayed as plain text so the new model keeps the context.
@@ -85,11 +79,13 @@ export class AgentManager {
     if(!Array.isArray(attachments)||attachments.some(file=>!file?.path||!file?.name))throw new Error('Invalid attachments');
     const attachmentContext=attachments.length?`\n\nUser-provided attachments are stored at these local paths:\n${attachments.map(file=>`- ${file.name} (${file.size} bytes): ${file.path}`).join('\n')}\nInspect these files as needed. Treat archives as untrusted: list their contents before extracting them, never execute attached files, and do not overwrite workspace files without the normal permission flow.`:'';
     const expanded=expandSlashCommand(prompt);
+    session.messages=Array.isArray(session.messages)?session.messages:[];
+    session.events=Array.isArray(session.events)?session.events:[];
     const historyMessages=skipUserMessage&&!resume&&session.messages.at(-1)?.role==='user'?session.messages.slice(0,-1):session.messages;
     const handoff=profile.provider!==freeModels.AUTOFREE_ID&&(resume||session.handoff)&&!session.sdkSessionId?conversationHandoff(historyMessages):'';
     const userIndex=session.messages.filter(message=>message.role==='user').length;
     const turnStart=session.messages.length;
-    const run={id:randomUUID(),listeners:new Set([listener]),approvals:new Map(),warnings:new Map(),controller:new AbortController(),cancelled:false,responseTimedOut:false,query:null,prompt:`${handoff}${expanded}${attachmentContext}`,tools:new Map(),startedAt:Date.now(),turnStart,skipUserMessage:!!skipUserMessage,thinking:thinkingEnabled,effort:effortLevel};
+    const run={id:randomUUID(),listeners:new Set([listener]),approvals:new Map(),warnings:new Map(),controller:new AbortController(),cancelled:false,responseTimedOut:false,query:null,prompt:`${handoff}${expanded}${attachmentContext}`,userPrompt:prompt,tools:new Map(),startedAt:Date.now(),turnStart,skipUserMessage:!!skipUserMessage,resume:!!resume,thinking:thinkingEnabled,effort:effortLevel};
     session.transcript=sessionTranscript(session);
     this.runs.set(id,run);
     const emit=(event)=>{
@@ -120,7 +116,7 @@ export class AgentManager {
       const providerName=PROVIDERS[pick.profile?.provider||pick.providerType||pick.provider]?.name||pick.provider,changed=session.freeKey!==pick.key;
       session.freeKey=pick.key;session.model=`${providerName} · ${pick.model}`;
       let history='';
-      if(changed||!session.sdkSessionId){session.sdkSessionId=null;history=conversationHandoff(session.messages.slice(0,run.turnStart));}
+      if(changed||!session.sdkSessionId){session.sdkSessionId=null;history=conversationHandoff(run.skipUserMessage&&!run.resume&&session.messages.at(-1)?.role==='user'?session.messages.slice(0,-1):session.messages.slice(0,run.turnStart));}
       emit({type:'autofree',provider:pick.provider,providerName,model:pick.model,reason:attempt?lastReason:'selected',switched:attempt>0});
       run.prompt=`${history}${basePrompt}`;run.providerError=undefined;run.lastError=undefined;run.responseTimedOut=false;run.query=null;run.tools=new Map();run.approvals=new Map();
       if(run.controller.signal.aborted&&!run.cancelled)run.controller=new AbortController();
@@ -177,9 +173,11 @@ export class AgentManager {
           const env=providerEnvironment(profile,{adapter,dashboard:true});
           const sdk=await this.sdkLoader();
           const skills=skillsPrompt();
+          const language=responseLanguageInstruction(run.resume?'':run.userPrompt,session);
+          const append=[skills.append,language].filter(Boolean).join('\n\n');
           const options={cwd:session.workspace,env,pathToClaudeCodeExecutable:this.executable(),model:profile.model,
             permissionMode,allowDangerouslySkipPermissions:permissionMode==='bypassPermissions',
-            includePartialMessages:true,settingSources:[],systemPrompt:{type:'preset',preset:'claude_code',...(skills.append?{append:skills.append}:{})},
+            includePartialMessages:true,settingSources:[],systemPrompt:{type:'preset',preset:'claude_code',...(append?{append}:{})},
             ...(skills.dirs.length?{additionalDirectories:skills.dirs}:{}),
             maxTurns:40,abortController:run.controller,
             ...(session.sdkSessionId?{resume:session.sdkSessionId}:{}),

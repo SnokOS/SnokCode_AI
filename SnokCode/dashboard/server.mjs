@@ -48,7 +48,7 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
   // Green/red lights: can this computer run a model of this size? (the hardware probe is cached)
   const fitOf=async bytes=>{try{return assessModel(bytes,await hardware());}catch{return {state:'unknown'};}};
   const staticFiles={
-    '/':'dashboard/index.html','/app.js':'dashboard/app.js','/requests.js':'dashboard/requests.js','/styles.css':'dashboard/styles.css','/icons.js':'dashboard/icons.js','/logo.png':'dashboard/assets/SnokOS.png',
+    '/':'dashboard/index.html','/app.js':'dashboard/app.js','/image-enhance.js':'dashboard/image-enhance.js','/requests.js':'dashboard/requests.js','/styles.css':'dashboard/styles.css','/icons.js':'dashboard/icons.js','/logo.png':'dashboard/assets/SnokOS.png',
     '/vendor/marked.js':join(RUNTIME,'node_modules/marked/lib/marked.esm.js'),
     '/vendor/purify.js':join(RUNTIME,'node_modules/dompurify/dist/purify.es.mjs'),
     '/vendor/highlight.js':join(RUNTIME,'node_modules/@highlightjs/cdn-assets/es/highlight.min.js')

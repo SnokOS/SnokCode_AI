@@ -69,6 +69,24 @@ test('HTTP: POST /api/sessions/:id/model switches the session in place', async t
   const body = await ok.json(); assert.deepEqual([body.id, body.provider, body.model], [session.id, 'lmstudio', 'model-b']);
   assert.equal((await (await fetch(`${app.origin}/api/sessions`, { headers: h })).json()).sessions.length, 1);
 });
+test('HTTP: POST /api/models discovers models for the selected provider profile', async t => {
+  const { createServer } = await import('node:http');
+  const fake = createServer((req, res) => {
+    if (req.url === '/v1/models') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ data: [{ id: 'remote-1' }, { id: 'remote-2' }] })); }
+    res.writeHead(404); res.end();
+  });
+  await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => fake.close(resolve)));
+  const port = fake.address().port;
+  saveProfile({ provider: 'custom', profileId: 'custom-2', newAccount: true, name: 'Second API', model: 'remote-1', models: ['remote-1'], auth: 'api', baseUrl: `http://127.0.0.1:${port}/v1`, key: 'k2' });
+  const store = new SessionStore(join(temp, 's5'));
+  const app = await startDashboard({ port: 0, store }); t.after(() => app.close());
+  const h = { 'X-Portable-Token': app.token, 'Content-Type': 'application/json' };
+  const res = await fetch(`${app.origin}/api/models`, { method: 'POST', headers: h, body: JSON.stringify({ profileId: 'custom-2' }) });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.models.map(m => m.id), ['remote-1', 'remote-2']);
+});
 test('conversation handoff keeps the newest turns within its size limit', () => {
   assert.equal(conversationHandoff([]), ''); assert.equal(conversationHandoff([{ role: 'tool', content: 'x' }, { role: 'user', content: '  ' }]), '');
   const many = Array.from({ length: 200 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `turn ${i} ${'x'.repeat(300)}` }));

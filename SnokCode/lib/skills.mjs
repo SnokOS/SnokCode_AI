@@ -63,7 +63,7 @@ export function skillsPrompt() {
   const active = listSkills().filter(s => s.enabled);
   if (!active.length) return { append: '', dirs: [] };
   const roots = skillRoots().filter(r => active.some(s => s.source === r.source));
-  const lines = active.map(s => `- ${s.id}: ${clip(s.description.replace(/\s+/g, ' '), 150)}`);
+  const lines = active.map(s => `- ${s.id}: ${clip(s.description.replace(/\s+/g, ' '), 260)}`);
   const append = ['# Enabled skills',
     `Each skill is a folder with a SKILL.md: ${roots.map(r => `${r.dir}${sep}<name>${sep}SKILL.md`).join(' or ')}.`,
     'When a request matches a skill, first read its SKILL.md with the Read tool and follow it exactly; open the reference files it mentions only when needed. The user can also invoke one by starting a message with /<name>.',
@@ -73,9 +73,20 @@ export function skillsPrompt() {
 
 // "/code-review src/" -> an instruction to apply that skill. Only enabled skills are expanded; anything else is sent unchanged.
 export function expandSlashCommand(prompt) {
-  const match = String(prompt).match(/^\s*\/([A-Za-z0-9][A-Za-z0-9._-]*)(?:\s+([\s\S]*))?$/);
+  const text = String(prompt);
+  const dh = text.match(/^\s*\/dh(?:\s+([\s\S]*))?$/i);
+  if (dh) {
+    const task = (dh[1] || '').trim();
+    return [
+      'The user invoked /DH to automatically repair and professionally enhance the attached image(s).',
+      'The dashboard has already applied automatic image enhancement (white balance, exposure, contrast, vibrance, and edge sharpening) while preserving facial features, identity, and geometry unchanged.',
+      'Inspect the attached enhanced image(s) and confirm the improvements. Do not alter or regenerate faces or facial features.',
+      task ? `Additional user request: ${task}` : 'If there is no extra request, briefly summarize the improvements in the user\'s language (match the language of the user\'s message or recent conversation).'
+    ].join('\n');
+  }
+  const match = text.match(/^\s*\/([A-Za-z0-9][A-Za-z0-9._-]*)(?:\s+([\s\S]*))?$/);
   if (!match) return prompt;
-  const skill = listSkills().find(s => s.enabled && s.id === match[1]);
+  const skill = listSkills().find(s => s.enabled && s.id.toLowerCase() === match[1].toLowerCase());
   if (!skill) return prompt;
   const task = (match[2] || '').trim();
   return `Use the "${skill.id}" skill for this request: first read ${skill.file} with the Read tool and follow it exactly.\n\nUser request: ${task || '(no extra details: apply the skill to the current project)'}`;

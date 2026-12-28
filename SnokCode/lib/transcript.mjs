@@ -16,7 +16,7 @@ export function sessionTranscript(session){
   const result=messages.slice(0,users[user]).map(asMessage);
   for(const e of events.slice(events.findIndex(e=>e.type==='status'&&e.status==='queued'))){
     if(e.type==='status'&&e.status==='queued')result.push(asMessage(messages[users[user++]]));
-    if(transcriptTypes.has(e.type))result.push(e.type==='message'?{...e,role:e.role||'assistant'}:e);
+    if(transcriptTypes.has(e.type)&&!(e.type==='message'&&e.role==='user'))result.push(e.type==='message'?{...e,role:e.role||'assistant'}:e);
   }
   return result;
 }

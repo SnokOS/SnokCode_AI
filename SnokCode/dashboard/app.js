@@ -3,6 +3,7 @@ import DOMPurify from '/vendor/purify.js';
 import hljs from '/vendor/highlight.js';
 import { icon, hydrateIcons } from '/icons.js';
 import { ComposerRequests } from '/requests.js';
+import { DH_TOKEN, isDhPrompt, isEnhanceableImage, enhanceImageFile } from '/image-enhance.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const $$=(s,root=document)=>[...root.querySelectorAll(s)];
@@ -31,10 +32,47 @@ function stripCodeForDirection(text){
     .replace(/(?:[A-Za-z]:)?(?:[\w.-]+[\\/])+[\w.-]+/g,' ')
     .replace(/\b[\w-]+\.[A-Za-z]{1,5}\b/g,' ');
 }
+const LATIN_WORDS={
+  fr:new Set(['les','des','une','est','pour','avec','dans','sur','pas','que','qui','je','vous','nous','cette','sont','être','avoir','aux','bonjour','merci']),
+  de:new Set(['der','die','das','und','ist','nicht','ein','eine','ich','du','wir','sie','mit','für','auf','von','zu','den','dem','des','sich','auch','aber','wie','oder','hallo','danke']),
+  es:new Set(['el','los','las','una','es','por','para','con','que','no','del','se','al','lo','como','más','pero','sus','le','ya','este','esta','sí','son','está','hola','gracias']),
+  pt:new Set(['os','as','um','uma','é','não','para','com','que','do','da','dos','das','em','no','na','por','mais','como','mas','seu','sua','são','está','olá','obrigado']),
+  it:new Set(['il','lo','gli','le','una','è','non','per','con','che','del','della','dei','delle','sono','questo','questa','come','più','anche','ma','ciao','grazie']),
+  nl:new Set(['het','een','van','dat','niet','op','zijn','voor','met','als','aan','er','ook','maar','ik','jij','hallo','bedankt']),
+  tr:new Set(['ve','bir','bu','için','ile','değil','nasıl','ben','sen','biz','siz','onlar','var','yok','merhaba','teşekkür']),
+  id:new Set(['dan','yang','dari','untuk','dengan','ini','itu','tidak','ada','saya','kamu','kita','mereka','akan','bisa','apa','halo','terima']),
+  vi:new Set(['và','của','là','có','không','được','cho','một','những','các','người','trong','để','với','này','đó','xin','chào','cảm']),
+  pl:new Set(['nie','się','jest','że','jak','ale','przez','dla','dziękuję']),
+  sv:new Set(['och','att','det','som','på','är','av','för','med','till','den','inte','om','ett','han','hon','vi','tack']),
+  en:new Set(['the','and','is','are','you','to','of','in','for','with','on','that','this','it','as','be','or','an','not','have','has','was','were','will','can','do','does','from','at','by','about','into','if','then','than','so','we','they','he','she','my','your','our','their','hello','thanks'])
+};
+const LATIN_GREETINGS={
+  fr:new Set(['bonjour','merci']),de:new Set(['hallo','danke']),es:new Set(['hola','gracias']),pt:new Set(['olá','obrigado','obrigada']),
+  it:new Set(['ciao','grazie']),nl:new Set(['bedankt']),tr:new Set(['merhaba','teşekkür']),id:new Set(['halo','terima']),
+  vi:new Set(['xin','chào','cảm']),pl:new Set(['dziękuję']),sv:new Set(['tack'])
+};
+function detectLatinLanguage(text){
+  const s=String(text??'').toLowerCase();
+  if(/[đơưăạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/.test(s))return 'vi';
+  if(/[ñ¿¡]/.test(s))return 'es';
+  if(/[ãõ]/.test(s))return 'pt';
+  if(/[ß]/.test(s))return 'de';
+  if(/[ğış]/.test(s))return 'tr';
+  if(/[œ]/.test(s))return 'fr';
+  if(/[łśźżńćęą]/.test(s))return 'pl';
+  const words=s.match(/[a-zà-ÿ\u0100-\u017f]+/g)||[];
+  const scores={};
+  for(const [lang,set] of Object.entries(LATIN_WORDS)){let score=0;for(const word of words)if(set.has(word))score++;scores[lang]=score;}
+  let best='',bestScore=0;
+  for(const [lang,score] of Object.entries(scores)){if(lang==='en')continue;if(score>bestScore){best=lang;bestScore=score;}}
+  if(bestScore>=2&&bestScore>(scores.en||0))return best;
+  if(!scores.en){for(const [lang,set] of Object.entries(LATIN_GREETINGS)){if(words.some(word=>set.has(word)))return lang;}}
+  return 'en';
+}
 function detectTextInfo(text,{ignoreCode=true}={}){
-  let sample=String(text??'');
-  if(ignoreCode)sample=stripCodeForDirection(sample);
-  sample=sample.replace(/[\p{N}\p{P}\p{S}\p{M}\p{Z}\p{C}]/gu,'');
+  let raw=String(text??'');
+  if(ignoreCode)raw=stripCodeForDirection(raw);
+  const sample=raw.replace(/[\p{N}\p{P}\p{S}\p{M}\p{Z}\p{C}]/gu,'');
   let rtl=0,ltr=0,first=null;
   for(const ch of sample){
     const code=ch.codePointAt(0);
@@ -51,14 +89,25 @@ function detectTextInfo(text,{ignoreCode=true}={}){
   }
   let lang='en';
   if(dir==='rtl'){
-    if(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(sample))lang='ar';
-    else if(/[\u0590-\u05FF]/.test(sample))lang='he';
-    else if(/[\u0700-\u074F]/.test(sample))lang='syr';
+    if(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(raw)){
+      if(/[\u0679\u0688\u0691\u06BA\u06C1\u06D2\u06D3\u06BE]/.test(raw))lang='ur';
+      else if(/[\u067E\u0686\u0698\u06AF\u06A9\u06CC]/.test(raw))lang='fa';
+      else lang='ar';
+    }
+    else if(/[\u0590-\u05FF]/.test(raw))lang='he';
+    else if(/[\u0700-\u074F]/.test(raw))lang='syr';
     else lang='ar';
   }else{
-    if(/[\u0400-\u052F]/.test(sample))lang='ru';
-    else if(/[\u0370-\u03FF]/.test(sample))lang='el';
-    else if(/[\u0530-\u058F]/.test(sample))lang='hy';
+    if(/[\u3040-\u30FF]/.test(raw))lang='ja';
+    else if(/[\uAC00-\uD7AF\u1100-\u11FF]/.test(raw))lang='ko';
+    else if(/[\u4E00-\u9FFF\u3400-\u4DBF]/.test(raw))lang='zh';
+    else if(/[\u0400-\u052F]/.test(raw))lang=/[іїєґ]/i.test(raw)?'uk':'ru';
+    else if(/[\u0370-\u03FF]/.test(raw))lang='el';
+    else if(/[\u0530-\u058F]/.test(raw))lang='hy';
+    else if(/[\u0900-\u097F]/.test(raw))lang='hi';
+    else if(/[\u0980-\u09FF]/.test(raw))lang='bn';
+    else if(/[\u0E00-\u0E7F]/.test(raw))lang='th';
+    else if(/[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u1E00-\u1EFF]/.test(raw))lang=detectLatinLanguage(raw);
   }
   return {dir,lang};
 }
@@ -73,7 +122,7 @@ function applyAutoDirection(el,text,{ignoreCode=true,fallback='ltr'}={}){
   return info.dir;
 }
 const dirAttrs=(text,{ignoreCode=true}={})=>{const info=detectTextInfo(text,{ignoreCode});return `dir="${info.dir}" lang="${info.lang}"`;};
-const state={config:{profiles:{}},providers:{},projectSettings:{},sessions:[],legacy:[],current:null,workspace:'',projectless:true,expandedProjects:new Set(),collapsedFolders:new Set(),selectedProfileId:null,editingNewAccount:false,selectedModels:[],snok:null,appVersion:'',runtime:{},responseTimeoutMs:900000,page:'studio',selectedProvider:'anthropic',models:[],attachments:[],running:false,runStatus:'idle',runStartedAt:null,runTimer:null,lastRunDurationMs:0,followOutput:true,durationNote:null,permissionMode:storedPreference('portable-permission-mode',['default','acceptEdits','bypassPermissions'],'default'),activePermissionMode:'default',thinkingEnabled:storedPreference('portable-thinking',['true','false'],'false')==='true',effort:storedPreference('portable-effort',EFFORT_LEVELS,'medium'),activeThinking:false,activeEffort:'medium',notificationsEnabled:storedPreference('portable-notifications',['true','false'],'true')==='true',notificationDurationMs:storedNumber('portable-notification-duration',1,60,5)*1000,notificationSoundsEnabled:storedPreference('portable-notification-sounds',['true','false'],'true')==='true',notificationVolume:storedNumber('portable-notification-volume',0,100,70),webSearchEngine:storedPreference('portable-search-engine',SEARCH_ENGINES,'auto'),searxngUrl:storedText('portable-searxng-url',''),hasExaKey:false,canResume:false,warning:null,slashItems:[],slashIndex:0,slashOpen:false,notifiedRuns:new Set(),suppressNotifications:false,skills:[],streaming:null,waiting:null,tools:new Map(),thinking:new Map(),seenEvents:new Set(),requestController:null,queuedMessages:[],queuedCollapsed:false};
+const state={config:{profiles:{}},providers:{},projectSettings:{},sessions:[],legacy:[],current:null,workspace:'',projectless:true,expandedProjects:new Set(),collapsedFolders:new Set(),selectedProfileId:null,editingNewAccount:false,selectedModels:[],snok:null,appVersion:'',runtime:{},responseTimeoutMs:900000,page:'studio',selectedProvider:'anthropic',models:[],attachments:[],running:false,runStatus:'idle',runStartedAt:null,runTimer:null,lastRunDurationMs:0,followOutput:true,durationNote:null,permissionMode:storedPreference('portable-permission-mode',['default','acceptEdits','bypassPermissions'],'default'),activePermissionMode:'default',thinkingEnabled:storedPreference('portable-thinking',['true','false'],'false')==='true',effort:storedPreference('portable-effort',EFFORT_LEVELS,'medium'),activeThinking:false,activeEffort:'medium',notificationsEnabled:storedPreference('portable-notifications',['true','false'],'true')==='true',notificationDurationMs:storedNumber('portable-notification-duration',1,60,5)*1000,notificationSoundsEnabled:storedPreference('portable-notification-sounds',['true','false'],'true')==='true',notificationVolume:storedNumber('portable-notification-volume',0,100,70),webSearchEngine:storedPreference('portable-search-engine',SEARCH_ENGINES,'auto'),searxngUrl:storedText('portable-searxng-url',''),hasExaKey:false,canResume:false,warning:null,slashItems:[],slashIndex:0,slashOpen:false,notifiedRuns:new Set(),suppressNotifications:false,skills:[],skillsLoaded:false,skillsRequested:false,enhancing:false,dhEnhancePromise:null,discoveredModels:{},streaming:null,waiting:null,tools:new Map(),thinking:new Map(),seenEvents:new Set(),requestController:null,queuedMessages:[],queuedCollapsed:false};
 const attachmentObjectUrls=new Map();
 let dragDepth=0;
 let mediaEditor=null,mediaCurrent=null,messageNavFrame=null;
@@ -143,7 +192,7 @@ applyPalette(savedPalette);if(savedAccent)applyAccent(savedAccent);
 
 // ---- Skills on/off -------------------------------------------------------------------
 async function loadSkills(){
-  try{const {skills}=await api('/api/skills');state.skills=skills;renderSkills();}
+  try{const {skills}=await api('/api/skills');state.skills=skills;state.skillsLoaded=true;renderSkills();}
   catch(e){formMessage('#skills-status',e.message,true);}
 }
 function renderSkills(){
@@ -296,14 +345,14 @@ function syncComposer(){
   $('#composer').classList.toggle('has-request',!!pending);$('#composer').classList.toggle('has-warning',!!warning);
   $('#resume').hidden=!(state.canResume&&!state.running&&!pending&&!state.current?.legacy&&!warning);
   $('#stop').hidden=!state.running;
-  $('#send').hidden=state.running&&!pending;$('#send').disabled=!!state.current?.legacy||!!pending?.sending||!!warning||(!pending&&!$('#prompt').value.trim()&&!state.attachments.length);
+  $('#send').hidden=state.running&&!pending;$('#send').disabled=!!state.enhancing||!!state.current?.legacy||!!pending?.sending||!!warning||(!pending&&!$('#prompt').value.trim()&&!state.attachments.length);
   const label=pending?(requests.isQuestion?(requests.finalQuestion?'Send answer':'Continue'):'Allow once'):'Send message';
   $('#send').setAttribute('aria-label',label);$('#send').classList.toggle('request-send',!!pending);
   $('#send').innerHTML=pending?`${pending.sending?'Sending…':label}${icon('arrow-right')}`:icon('arrow-up');
-  $('#prompt').disabled=!!state.current?.legacy||!!pending?.sending||!!warning;
-  if(!pending)$('#prompt').placeholder=state.running?'Type a follow-up to queue while the agent works…':'What would you like to build?';
-  const footHint=$('.composer-foot>span:last-child');if(footHint)footHint.textContent=state.running?'Enter queues a message · Shift + Enter for a new line':'Shift + Enter for a new line';
-  $('#attach-button').disabled=state.running||!!state.current?.legacy||!!pending||!!warning;
+  $('#prompt').disabled=!!state.enhancing||!!state.current?.legacy||!!pending?.sending||!!warning;
+  if(!pending)$('#prompt').placeholder=state.enhancing?'Enhancing image(s) with /DH…':state.running?'Type a follow-up to queue while the agent works…':'What would you like to build?';
+  const footHint=$('.composer-foot>span:last-child');if(footHint)footHint.textContent=state.enhancing?'Enhancing attached image(s) with /DH…':state.running?'Enter queues a message · Shift + Enter for a new line':'Shift + Enter for a new line';
+  $('#attach-button').disabled=state.running||state.enhancing||!!state.current?.legacy||!!pending||!!warning;
   $('#thinking-toggle').disabled=!!state.current?.legacy||!!pending||!!warning;
   $('#effort-picker').disabled=!!state.current?.legacy||!!pending||!!warning;
   syncThinkingControls();
@@ -348,6 +397,13 @@ async function resumeRun(){
 $('#resume').onclick=resumeRun;
 const SLASH_COMMANDS=[
   {token:'/model',title:'Model',description:'Switch provider and model',iconName:'server',run:()=>{openModelMenu();}},
+  {token:DH_TOKEN,title:'DH · Enhance images',description:'Auto-fix colors, quality and sharpness while keeping faces unchanged',iconName:'image',insertOnly:true,run:async()=>{
+    if(!state.attachments.length){toast('Attach one or more images first, then send /DH.');return;}
+    if(!state.attachments.some(isEnhanceableImage)){toast('Use JPG, PNG, WebP, BMP or AVIF images with /DH.');return;}
+    const result=await runDhEnhance();
+    if(result.enhanced>0||result.failed>0)toastDhResult(result);
+  }},
+  {token:'/skills',title:'Skills',description:'Show and manage installed skills',iconName:'spark',run:()=>{setPage('settings');const card=$('#skills-card');if(card){card.open=true;card.scrollIntoView({block:'nearest'});}}},
   {token:'/project',title:'Work in a project',description:'Choose a project folder',iconName:'folder',run:()=>{chooseWorkspace();}},
   {token:'/new',title:'New chat',description:'Start a fresh conversation',iconName:'plus',run:()=>{newSession();}},
   {token:'/think',title:'Deep thinking',description:'Toggle deep thinking on or off',iconName:'brain',run:()=>{$('#thinking-toggle').click();}},
@@ -359,8 +415,9 @@ const SLASH_COMMANDS=[
 ];
 function slashSuggestions(query){
   const needle=String(query||'').toLowerCase();
-  const skills=(state.skills||[]).filter(s=>s.enabled).map(s=>({token:`/${s.id}`,title:s.name,description:s.description||'Use this skill',iconName:'spark',skill:true}));
-  return [...SLASH_COMMANDS,...skills].filter(item=>item.token.slice(1).toLowerCase().startsWith(needle));
+  const actions=SLASH_COMMANDS.map(item=>({...item,group:'Actions'}));
+  const skills=(state.skills||[]).filter(s=>s.enabled).map(s=>({token:`/${s.id}`,title:s.name,description:s.description||'Use this skill',iconName:'spark',skill:true,group:'Skills'}));
+  return [...actions,...skills].filter(item=>item.token.slice(1).toLowerCase().startsWith(needle));
 }
 function closeSlashMenu(){
   state.slashOpen=false;state.slashItems=[];state.slashIndex=0;
@@ -377,7 +434,14 @@ function highlightSlash(index){
 function renderSlashMenu(){
   const menu=$('#slash-menu');if(!menu)return;
   if(!state.slashItems.length){closeSlashMenu();return;}
-  menu.innerHTML=state.slashItems.map((item,i)=>`<button type="button" class="slash-option${i===state.slashIndex?' active':''}" role="option" id="slash-option-${i}" aria-selected="${i===state.slashIndex}" data-slash-index="${i}"><span class="slash-icon">${icon(item.iconName||'spark')}</span><span class="slash-copy"><strong>${escape(item.title)}</strong><small>${escape(item.description||'')}</small></span><span class="slash-token">${escape(item.token)}</span><span class="slash-chevron">${icon('chevron')}</span></button>`).join('');
+  const groups=[];
+  state.slashItems.forEach((item,index)=>{
+    const name=item.group||'Actions';
+    let group=groups.find(g=>g.name===name);
+    if(!group){group={name,items:[]};groups.push(group);}
+    group.items.push({item,index});
+  });
+  menu.innerHTML=groups.map(group=>`<div class="slash-group-wrap"><div class="slash-group" role="presentation">${escape(group.name)}</div>${group.items.map(({item,index})=>`<button type="button" class="slash-option${index===state.slashIndex?' active':''}" role="option" id="slash-option-${index}" aria-selected="${index===state.slashIndex}" data-slash-index="${index}"><span class="slash-icon">${icon(item.iconName||'spark')}</span><span class="slash-copy"><strong>${escape(item.title)}</strong><small>${escape(item.description||'')}</small></span><span class="slash-token">${escape(item.token)}</span><span class="slash-chevron">${icon('chevron')}</span></button>`).join('')}</div>`).join('');
   menu.hidden=false;$('#prompt').setAttribute('aria-expanded','true');
   $$('.slash-option',menu).forEach(option=>{
     option.onmouseenter=()=>highlightSlash(Number(option.dataset.slashIndex));
@@ -388,6 +452,10 @@ function updateSlashMenu(){
   const prompt=$('#prompt');if(!prompt||prompt.disabled||requests.active||state.warning){closeSlashMenu();return;}
   const match=/^\/([A-Za-z0-9._-]*)$/.exec(prompt.value);
   if(!match){closeSlashMenu();return;}
+  if(!state.skillsLoaded&&!state.skillsRequested){
+    state.skillsRequested=true;
+    loadSkills().finally(()=>{state.skillsRequested=false;if(state.skillsLoaded)updateSlashMenu();});
+  }
   const items=slashSuggestions(match[1]);
   if(!items.length){closeSlashMenu();return;}
   state.slashItems=items;state.slashIndex=Math.min(state.slashIndex,items.length-1);state.slashOpen=true;renderSlashMenu();
@@ -395,8 +463,43 @@ function updateSlashMenu(){
 function chooseSlashItem(index){
   const item=state.slashItems[index];if(!item)return;
   closeSlashMenu();
-  if(item.skill){$('#prompt').value=`${item.token} `;$('#prompt').dispatchEvent(new Event('input'));$('#prompt').focus();return;}
-  $('#prompt').value='';$('#prompt').dispatchEvent(new Event('input'));item.run?.();
+  const run=()=>{try{const result=item.run?.();if(result&&typeof result.catch==='function')result.catch(err=>toast(err.message));}catch(err){toast(err.message);}};
+  if(item.skill||item.insertOnly){$('#prompt').value=`${item.token} `;$('#prompt').dispatchEvent(new Event('input'));$('#prompt').focus();run();return;}
+  $('#prompt').value='';$('#prompt').dispatchEvent(new Event('input'));run();
+}
+function toastDhResult({enhanced=0,skipped=0,failed=0}={}){
+  const parts=[];
+  if(enhanced)parts.push(`Enhanced ${enhanced} image${enhanced===1?'':'s'} with /DH — colors, quality and sharpness improved while facial features stay unchanged.`);
+  if(skipped)parts.push(`${skipped} item${skipped===1?'':'s'} left unchanged (already enhanced or unsupported format).`);
+  if(failed)parts.push(`${failed} image${failed===1?'':'s'} could not be enhanced.`);
+  if(parts.length)toast(parts.join(' '));
+}
+async function runDhEnhance(){
+  if(state.dhEnhancePromise)return state.dhEnhancePromise;
+  state.dhEnhancePromise=(async()=>{
+    const candidates=state.attachments.filter(file=>isEnhanceableImage(file)&&!/^dh-/i.test(file.name||''));
+    const skipped=state.attachments.length-candidates.length;
+    if(!candidates.length)return {enhanced:0,skipped,failed:0};
+    state.enhancing=true;syncComposer();
+    let enhanced=0,failed=0;
+    try{
+      for(const file of candidates){
+        try{
+          const next=await enhanceImageFile(file);
+          const index=state.attachments.indexOf(file);
+          if(index<0)continue;
+          revokeAttachmentUrl(file);
+          state.attachments[index]=next;
+          enhanced++;
+          renderAttachments();
+        }catch(err){failed++;console.warn('Failed to enhance image',file.name,err);}
+      }
+    }finally{
+      state.enhancing=false;syncComposer();
+    }
+    return {enhanced,skipped,failed};
+  })();
+  try{return await state.dhEnhancePromise;}finally{state.dhEnhancePromise=null;}
 }
 function closePermissions(focus=false){$('#permission-menu').hidden=true;$('#permission-picker').setAttribute('aria-expanded','false');if(focus)$('#permission-picker').focus();}
 function openPermissions(){ closeEffortMenu();$('#permission-menu').hidden=false;$('#permission-picker').setAttribute('aria-expanded','true');$('#permission-menu [aria-pressed="true"]').focus(); }
@@ -477,58 +580,151 @@ $('#settings-launch').onclick=()=>setPage(state.page==='settings'?'studio':'sett
 $('#settings-providers').onclick=()=>setPage('providers');$('#settings-system').onclick=()=>setPage('system');$('#connection').onclick=()=>setPage('providers');
 $$('[data-back-settings]').forEach(button=>button.onclick=()=>setPage('settings'));
 function selectableProfiles(){return Object.entries(state.config.profiles||{}).filter(([id,p])=>state.providers[baseProviderId(id,p)]&&p.auth!=='login');}
+function selectedComposerProfile(profiles=selectableProfiles()){
+  const currentId=state.current?.profileId||state.current?.provider||state.config.active;
+  return profiles.find(([id])=>id===currentId)||profiles.find(([id])=>id===state.config.active)||profiles[0]||null;
+}
+const modelDiscoveryKey=(id,p)=>`${id}|${p?.baseUrl||''}|${p?.provider||''}`;
+const discoveredModelIds=id=>state.discoveredModels[id]?.models||[];
+async function ensureProviderModels(profileId,{force=false}={}){
+  const p=state.config.profiles?.[profileId];
+  if(!p||p.auth==='login'||baseProviderId(profileId,p)==='autofree')return [];
+  const key=modelDiscoveryKey(profileId,p),entry=state.discoveredModels[profileId];
+  if(entry&&entry.key===key){
+    if(entry.loading)return entry.promise||entry.models||[];
+    if(!force&&(entry.models.length||Date.now()-(entry.at||0)<60000))return entry.models;
+  }
+  const models=entry?.key===key&&Array.isArray(entry.models)?entry.models:[];
+  const record={key,loading:true,models,error:'',at:entry?.key===key?entry.at||0:0,promise:null};
+  state.discoveredModels[profileId]=record;
+  const refresh=()=>{const selected=selectedComposerProfile();if(selected&&selected[0]===profileId)renderModelSwitcher();};
+  refresh();
+  record.promise=api('/api/models',{profileId}).then(res=>{
+    const seen=new Set(),ids=[];
+    for(const m of res?.models||[]){const id=typeof m==='string'?m:m?.id;if(id&&!seen.has(id)){seen.add(id);ids.push(id);}}
+    if(state.discoveredModels[profileId]===record)Object.assign(record,{loading:false,models:ids,error:'',at:Date.now()});
+    refresh();return ids;
+  }).catch(error=>{
+    if(state.discoveredModels[profileId]===record)Object.assign(record,{loading:false,error:error.message||'Could not load models',at:Date.now()});
+    refresh();return [];
+  });
+  return record.promise;
+}
 function renderModelSwitcher(){
-  const button=$('#composer-model'),menu=$('#composer-model-menu'),label=$('#composer-model-label'),profiles=selectableProfiles();
-  const wasOpen=!menu.hidden;
+  const providerButton=$('#composer-provider'),providerMenu=$('#composer-provider-menu'),providerLabel=$('#composer-provider-label');
+  const modelButton=$('#composer-model'),modelMenu=$('#composer-model-menu'),modelLabel=$('#composer-model-label');
+  const profiles=selectableProfiles(),selected=selectedComposerProfile(profiles);
+  const [selectedProfileId,selectedP]=selected||[null,null];
+  const baseId=selectedP?baseProviderId(selectedProfileId,selectedP):'',isAuto=baseId==='autofree';
   const currentProfileId=state.current?.profileId||state.current?.provider||state.config.active;
   const currentModel=state.current?.model;
-  let options='',selectedLabel='',hasSelected=false;
+  const providerWasOpen=!providerMenu.hidden,providerFocusId=providerMenu.contains(document.activeElement)?document.activeElement?.dataset?.profileId:null;
+  let providerOptions='',providerSelectedLabel='',hasProviderSelected=false;
   for(const [id,p] of profiles){
-    const baseId=baseProviderId(id,p),isAuto=baseId==='autofree';
-    const models=profileModels(p);
-    const items=[...new Set([...models,...(id===currentProfileId&&currentModel&&!isAuto?[currentModel]:[])])];
-    if(!items.length&&p.model)items.push(p.model);
-    const groupLabel=isAuto?'Auto:FREE':profileLabel(id,p);
-    options+=`<div class="composer-model-group" role="group" aria-label="${escape(groupLabel)}"><div class="composer-model-group-label">${escape(groupLabel)}</div>`;
+    const isSelected=id===selectedProfileId,label=baseProviderId(id,p)==='autofree'?'Auto:FREE':profileLabel(id,p);
+    const count=profileModels(p).length;
+    if(isSelected){providerSelectedLabel=label;hasProviderSelected=true;}
+    providerOptions+=`<button type="button" class="composer-model-option" role="option" aria-selected="${isSelected}" data-profile-id="${escape(id)}" title="${escape(label)}"><span class="composer-model-option-text">${escape(label)}</span><small class="composer-model-option-meta">${count} model${count===1?'':'s'}</small><span class="composer-model-check">${icon('check')}</span></button>`;
+  }
+  providerMenu.innerHTML=profiles.length?providerOptions:'<p class="composer-model-empty">Configure a provider in Settings to choose one here.</p>';
+  providerLabel.textContent=profiles.length?(hasProviderSelected?providerSelectedLabel:'Choose a provider'):'Configure a provider';
+  const providerDisabled=!profiles.length||state.running||!!state.current?.legacy;
+  const providerOpen=providerWasOpen&&!providerDisabled;
+  providerButton.disabled=providerDisabled;providerButton.setAttribute('aria-expanded',String(providerOpen));providerMenu.hidden=!providerOpen;
+  providerButton.title=state.running?'Stop the active turn before switching providers':state.current?.legacy?'Legacy sessions are read-only':'Choose an AI provider. Its models appear in the model list.';
+  $$('.composer-model-option',providerMenu).forEach(option=>option.onclick=()=>{
+    closeProviderMenu();
+    selectComposerProvider(option.dataset.profileId).catch(error=>toast(error.message));
+  });
+  if(providerOpen&&providerFocusId)$$('.composer-model-option',providerMenu).find(option=>option.dataset.profileId===providerFocusId)?.focus();
+  const modelWasOpen=!modelMenu.hidden,modelFocusValue=modelMenu.contains(document.activeElement)?document.activeElement?.dataset?.modelValue:null;
+  const discovery=selectedProfileId?state.discoveredModels[selectedProfileId]:null;
+  const savedModels=selectedP?profileModels(selectedP):[];
+  const discoveryMatches=selectedP&&discovery?.key===modelDiscoveryKey(selectedProfileId,selectedP);
+  const items=isAuto?['auto']:[...new Set([...savedModels,...(selectedProfileId===currentProfileId&&currentModel&&!isAuto?[currentModel]:[]),...(discoveryMatches?discoveredModelIds(selectedProfileId):[])])];
+  if(!items.length&&selectedP?.model)items.push(selectedP.model);
+  const groupLabel=isAuto?'Auto:FREE':(selectedP?profileLabel(selectedProfileId,selectedP):'Models');
+  let modelOptions='',modelSelectedLabel='',hasModelSelected=false;
+  if(selectedP){
+    modelOptions+=`<div class="composer-model-group" role="group" aria-label="${escape(groupLabel)}"><div class="composer-model-group-label"><span>${escape(groupLabel)}${!isAuto&&items.length?` · ${items.length}`:''}</span>${!isAuto?`<button type="button" class="composer-model-refresh" data-refresh-models aria-label="Refresh models for ${escape(groupLabel)}" title="Refresh models from this provider">${icon('refresh')}</button>`:''}</div>`;
     for(const model of items){
-      const isCurrentAuto=isAuto&&id===currentProfileId;
-      const selected=isAuto?isCurrentAuto:(id===currentProfileId&&(model===currentModel||(!currentModel&&model===p.model)));
+      const isCurrentAuto=isAuto&&selectedProfileId===currentProfileId;
+      const selectedModel=isAuto?isCurrentAuto:(selectedProfileId===currentProfileId&&(model===currentModel||(!currentModel&&model===selectedP.model)));
       const light=baseId==='ollama'?lightFor(model):null,dot=light?`${LIGHT_EMOJI[lightState({state:light.state},light.running)]} `:'';
       const text=isAuto?`Auto:FREE · ${isCurrentAuto&&currentModel&&currentModel!=='auto'?currentModel:'best free model'}`:`${model||'Model not selected'}`;
-      const value=JSON.stringify([id,model]);
-      if(selected){selectedLabel=dot+text;hasSelected=true;}
-      options+=`<button type="button" class="composer-model-option" role="option" aria-selected="${selected}" data-model-value="${escape(value)}" title="${escape(text)}"><span class="composer-model-option-text">${escape(dot+text)}</span><span class="composer-model-check">${icon('check')}</span></button>`;
+      const value=JSON.stringify([selectedProfileId,model]);
+      if(selectedModel){modelSelectedLabel=dot+text;hasModelSelected=true;}
+      modelOptions+=`<button type="button" class="composer-model-option" role="option" aria-selected="${selectedModel}" data-model-value="${escape(value)}" title="${escape(text)}"><span class="composer-model-option-text">${escape(dot+text)}</span><span class="composer-model-check">${icon('check')}</span></button>`;
     }
-    options+='</div>';
+    modelOptions+='</div>';
   }
-  menu.innerHTML=profiles.length?options:'<p class="composer-model-empty">Configure a model in Settings to choose one here.</p>';
-  label.textContent=profiles.length?(hasSelected?selectedLabel:'Choose a model'):'Configure a model';
-  const disabled=!profiles.length||state.running||!!state.current?.legacy;
-  const open=wasOpen&&!disabled;
-  button.disabled=disabled;button.setAttribute('aria-expanded',String(open));menu.hidden=!open;
-  button.title=state.running?'Stop the active turn before switching models':state.current?.legacy?'Legacy sessions are read-only':'Switching keeps this chat and continues it on the chosen model';
-  $$('.composer-model-option',menu).forEach(option=>option.onclick=()=>{
+  if(selectedP&&!isAuto){
+    if(discoveryMatches&&discovery.loading)modelOptions+='<p class="composer-model-empty">Loading models from provider…</p>';
+    else if(discoveryMatches&&discovery.error&&!discovery.models?.length)modelOptions+=`<p class="composer-model-empty">${escape(discovery.error)}</p>`;
+    else if(!items.length)modelOptions+='<p class="composer-model-empty">No models saved for this provider. Add models in Settings.</p>';
+  }
+  modelMenu.innerHTML=profiles.length?(selectedP?modelOptions:'<p class="composer-model-empty">Choose a provider first.</p>'):'<p class="composer-model-empty">Configure a provider in Settings to choose a model here.</p>';
+  modelLabel.textContent=profiles.length&&selectedP?(hasModelSelected?modelSelectedLabel:isAuto?'best free model':(currentModel&&selectedProfileId===currentProfileId?currentModel:selectedP.model||'Choose a model')):'Configure a model';
+  const modelDisabled=!profiles.length||!selectedP||state.running||!!state.current?.legacy;
+  const modelOpen=modelWasOpen&&!modelDisabled;
+  modelButton.disabled=modelDisabled;modelButton.setAttribute('aria-expanded',String(modelOpen));modelMenu.hidden=!modelOpen;
+  modelButton.title=state.running?'Stop the active turn before switching models':state.current?.legacy?'Legacy sessions are read-only':'Switching keeps this chat and continues it on the chosen model';
+  $$('.composer-model-option',modelMenu).forEach(option=>option.onclick=()=>{
     closeModelMenu(true);
     let profileId='',model='';
     try{[profileId,model]=JSON.parse(option.dataset.modelValue||'[]');}catch{return;}
     switchComposerModel(profileId,model);
   });
+  const refreshButton=$('[data-refresh-models]',modelMenu);
+  if(refreshButton)refreshButton.onclick=e=>{e.stopPropagation();if(selectedProfileId)ensureProviderModels(selectedProfileId,{force:true});};
+  if(modelOpen&&modelFocusValue)$$('.composer-model-option',modelMenu).find(option=>option.dataset.modelValue===modelFocusValue)?.focus();
+}
+function closeProviderMenu(focus=false){const menu=$('#composer-provider-menu');if(!menu)return;menu.hidden=true;$('#composer-provider').setAttribute('aria-expanded','false');if(focus)$('#composer-provider').focus();}
+function openProviderMenu(){
+  const button=$('#composer-provider'),menu=$('#composer-provider-menu');if(button.disabled)return;
+  closeModelMenu();
+  menu.hidden=false;button.setAttribute('aria-expanded','true');
+  const selected=selectedComposerProfile();
+  if(selected)ensureProviderModels(selected[0]);
+  (menu.querySelector('.composer-model-option[aria-selected="true"]')||menu.querySelector('.composer-model-option'))?.focus();
 }
 function closeModelMenu(focus=false){const menu=$('#composer-model-menu');if(!menu)return;menu.hidden=true;$('#composer-model').setAttribute('aria-expanded','false');if(focus)$('#composer-model').focus();}
 function openModelMenu(){
   const button=$('#composer-model'),menu=$('#composer-model-menu');if(button.disabled)return;
+  closeProviderMenu();
   menu.hidden=false;button.setAttribute('aria-expanded','true');
+  const selected=selectedComposerProfile();
+  if(selected)ensureProviderModels(selected[0]);
   (menu.querySelector('.composer-model-option[aria-selected="true"]')||menu.querySelector('.composer-model-option'))?.focus();
 }
+async function selectComposerProvider(profileId){
+  const p=state.config.profiles?.[profileId];if(!p)return;
+  const currentProfileId=state.current?.profileId||state.current?.provider||state.config.active;
+  if(profileId!==currentProfileId){
+    const isAuto=baseProviderId(profileId,p)==='autofree',models=profileModels(p);
+    const targetModel=isAuto?(p.model||'auto'):(p.model||models[0]||'');
+    const ok=await switchComposerModel(profileId,targetModel);
+    if(!ok)return;
+  }
+  ensureProviderModels(profileId);
+  const modelButton=$('#composer-model');
+  if(modelButton&&!modelButton.disabled)openModelMenu();
+}
+function bindPickerKeyboard(menu,button){
+  menu.onkeydown=e=>{
+    const options=$$('.composer-model-option',menu),i=options.indexOf(document.activeElement);
+    if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const next=options[e.key==='Home'?0:e.key==='End'?options.length-1:(i+(e.key==='ArrowDown'?1:options.length-1))%options.length];next?.focus();}
+  };
+  menu.addEventListener('focusout',e=>{if(!e.currentTarget.parentElement.contains(e.relatedTarget)){menu.hidden=true;button.setAttribute('aria-expanded','false');}});
+}
+$('#composer-provider').onclick=()=>$('#composer-provider-menu').hidden?openProviderMenu():closeProviderMenu(true);
+$('#composer-provider').onkeydown=e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();openProviderMenu();}};
 $('#composer-model').onclick=()=>$('#composer-model-menu').hidden?openModelMenu():closeModelMenu(true);
 $('#composer-model').onkeydown=e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();openModelMenu();}};
-document.addEventListener('click',e=>{if(!e.target.closest('.composer-model-control'))closeModelMenu();});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#composer-model-menu').hidden){e.preventDefault();closeModelMenu(true);}});
-$('#composer-model-menu').addEventListener('focusout',e=>{if(!e.currentTarget.parentElement.contains(e.relatedTarget))closeModelMenu();});
-$('#composer-model-menu').onkeydown=e=>{
-  const options=$$('.composer-model-option',$('#composer-model-menu')),i=options.indexOf(document.activeElement);
-  if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const next=options[e.key==='Home'?0:e.key==='End'?options.length-1:(i+(e.key==='ArrowDown'?1:options.length-1))%options.length];next?.focus();}
-};
+document.addEventListener('click',e=>{if(!e.target.closest('.composer-provider-control'))closeProviderMenu();if(!e.target.closest('.composer-model-control'))closeModelMenu();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('#composer-provider-menu').hidden){e.preventDefault();closeProviderMenu(true);}else if(!$('#composer-model-menu').hidden){e.preventDefault();closeModelMenu(true);}}});
+bindPickerKeyboard($('#composer-provider-menu'),$('#composer-provider'));
+bindPickerKeyboard($('#composer-model-menu'),$('#composer-model'));
 const tokenCount=value=>{const n=Number(value);if(!Number.isFinite(n))return '—';if(n>=1000000)return `${(n/1000000).toFixed(n>=10000000?0:1)}m`;if(n>=1000)return `${Math.round(n/1000)}k`;return String(Math.round(n));};
 function renderContextMeter(usage=state.current?.usage){
   const context=state.current||profile()||{},used=Number(usage?.input_tokens),limit=Number(context.contextWindow),meter=$('#context-meter');
@@ -673,7 +869,7 @@ function openProjectMenu(workspace,anchor){
 }
 document.addEventListener('click',e=>{if(!e.target.closest('#project-menu')&&!e.target.closest('[data-project-menu]'))closeProjectMenu();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#project-menu').hidden)closeProjectMenu();});
-async function refreshSessions(){const data=await api('/api/sessions');state.sessions=data.sessions;state.legacy=data.legacy;const latest=state.sessions.find(s=>s.id===state.current?.id);if(latest){Object.assign(state.current,latest);if(state.page==='studio')$('#page-title').textContent=latest.title;updateHeader();}renderSessions();}
+async function refreshSessions(){const data=await api('/api/sessions');state.sessions=data.sessions;state.legacy=data.legacy;const latest=state.sessions.find(s=>s.id===state.current?.id);if(latest){Object.assign(state.current,latest);if(state.page==='studio'){const title=latest.title||'New session';$('#page-title').textContent=title;applyAutoDirection($('#page-title'),title);}updateHeader();}renderSessions();}
 $('#session-search').oninput=()=>{applyAutoDirection($('#session-search'),$('#session-search').value);renderSessions();};
 function detachRunStream(){state.requestController?.abort();state.requestController=null;}
 function resetSession(){detachRunStream();if($('#media-dialog')?.open)closeMediaViewer();state.current=null;revokeAllAttachmentUrls();state.attachments=[];dragDepth=0;const overlay=$('#drop-overlay');if(overlay)overlay.hidden=true;$('#composer')?.classList.remove('dragging');renderAttachments();state.running=false;state.followOutput=true;state.durationNote=null;state.canResume=false;state.warning=null;const warningPanel=$('#capability-warning');if(warningPanel)warningPanel.hidden=true;$('#composer')?.classList.remove('has-warning');closeSlashMenu();state.tools.clear();state.thinking.clear();state.seenEvents.clear();requests.clear();state.streaming=null;clearWaiting();$('#transcript').replaceChildren();refreshMessageNav();hideMessageNavTip();renderQueuedMessages();$('#welcome').hidden=false;$('#activity-list').innerHTML=`<div class="activity-empty"><div class="activity-empty-icon">${icon('activity')}</div><strong>A clear view of every step</strong><p>Tool calls and results appear here.<br>Answer requests in your composer.</p></div>`;$('#activity-count').textContent='0';$('#usage-details').replaceChildren();$('#prompt').disabled=false;setRunStatus('idle');updateHeader();renderSessions();}
@@ -700,17 +896,17 @@ async function chooseWorkspace(){
 }
 $('#workspace-picker').onclick=()=>state.page==='studio'?chooseWorkspace():state.page==='settings'?setPage('studio'):setPage('settings');$('#composer-workspace').onclick=chooseWorkspace;
 async function switchComposerModel(profileId,model){
-  if(!profileId)return;
+  if(!profileId)return false;
   const currentProfileId=state.current?.profileId||state.current?.provider||state.config.active;
   const currentModel=state.current?.model||state.config.profiles[state.config.active]?.model;
   const isAuto=baseProviderId(profileId,state.config.profiles[profileId])==='autofree';
-  if(profileId===currentProfileId&&(isAuto||!model||model===currentModel)){$('#prompt').focus();return;}
+  if(profileId===currentProfileId&&(isAuto||!model||model===currentModel)){$('#prompt').focus();return true;}
   try{
     const kept=await switchChatProvider(profileId,model);
     const p=state.config.profiles[profileId]||{},label=profileLabel(profileId,p);
     const shown=kept?state.current.model:(model||p.model);
-    toast(kept?`This chat now uses ${label} · ${shown}. History kept.`:`New chat will use ${label} · ${shown}.`);$('#prompt').focus();
-  }catch(error){renderModelSwitcher();toast(error.message);}
+    toast(kept?`This chat now uses ${label} · ${shown}. History kept.`:`New chat will use ${label} · ${shown}.`);$('#prompt').focus();return true;
+  }catch(error){renderModelSwitcher();toast(error.message);return false;}
 }
 $('#open-folder').onclick=chooseWorkspace;
 async function ensureSession(){
@@ -788,11 +984,14 @@ function startEditUserMessage(el){
   el.classList.add('editing');body.hidden=true;if(actions)actions.hidden=true;
   const editor=document.createElement('div');editor.className='message-edit';
   editor.innerHTML=`<textarea class="message-edit-input" dir="auto" rows="3" aria-label="Edit message"></textarea><div class="message-edit-actions"><button type="button" class="primary" data-edit-save>Save &amp; resend</button><button type="button" class="secondary" data-edit-cancel>Cancel</button></div>`;
-  const input=editor.querySelector('.message-edit-input');input.value=original;applyAutoDirection(input,original);
+  const input=editor.querySelector('.message-edit-input');input.value=original;applyAutoDirection(input,original);input.addEventListener('input',()=>applyAutoDirection(input,input.value));
   const close=()=>{editor.remove();el.classList.remove('editing');body.hidden=false;if(actions)actions.hidden=false;};
   const save=async()=>{
     const value=input.value.trim();if(!value){toast('Write a message before saving.');input.focus();return;}
-    const saveBtn=editor.querySelector('[data-edit-save]'),cancelBtn=editor.querySelector('[data-edit-cancel]');saveBtn.disabled=true;cancelBtn.disabled=true;
+    const saveBtn=editor.querySelector('[data-edit-save]'),cancelBtn=editor.querySelector('[data-edit-cancel]');
+    if(!state.current||!el.isConnected)return;
+    if(state.running){toast('Stop the agent before editing a message.');return;}
+    saveBtn.disabled=true;cancelBtn.disabled=true;
     try{
       const id=state.current.id;
       const updated=await api(`/api/sessions/${id}/edit-message`,{userIndex:Number(el.dataset.userIndex),text:value});
@@ -801,7 +1000,7 @@ function startEditUserMessage(el){
       el.dataset.rawText=value;body.textContent=value;applyAutoDirection(body,value);body.style.whiteSpace='pre-wrap';refreshMessageNav();
       state.tools.clear();state.thinking.clear();state.seenEvents.clear();state.streaming=null;state.durationNote=null;state.canResume=false;hideCapabilityWarning();
       state.lastRunDurationMs=Number(updated.durationMs)||0;
-      Object.assign(state.current,updated);updateUsage(updated.usage,updated.costUSD);updateHeader();renderSessions();
+      Object.assign(state.current,updated);updateUsage(updated.usage,updated.costUSD);updateHeader();if(state.page==='studio'){$('#page-title').textContent=state.current.title||'New session';applyAutoDirection($('#page-title'),state.current.title||'New session');}renderSessions();
       state.activePermissionMode=state.permissionMode;state.activeThinking=state.thinkingEnabled;state.activeEffort=state.effort;
       await consumeRun(`/api/sessions/${id}/run`,{prompt:value,skipUserMessage:true,permissionMode:state.permissionMode,thinking:state.thinkingEnabled,effort:state.effort,...(state.permissionMode==='bypassPermissions'?{confirmation:'TURBO'}:{})},id);
     }catch(e){toast(e.message);saveBtn.disabled=false;cancelBtn.disabled=false;}
@@ -1062,7 +1261,7 @@ async function consumeRun(path,body,sessionId=state.current?.id){
     const reader=res.body.getReader(),decoder=new TextDecoder();let buffer='';
     while(true){const {done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let n;while((n=buffer.indexOf('\n\n'))>=0){const frame=buffer.slice(0,n);buffer=buffer.slice(n+2);const data=frame.split('\n').filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n');if(data)renderEvent(JSON.parse(data),false,sessionId);}}
     if(state.current?.id===sessionId&&state.running)setRunStatus('interrupted','Connection ended. Reopen this session to reconnect.');
-  }catch(e){if(e.name!=='AbortError'&&state.current?.id===sessionId)setRunStatus('failed',e.message);}
+  }catch(e){if(e.name!=='AbortError'&&state.current?.id===sessionId){setRunStatus('failed',e.message);toast(e.message);}}
   finally{if(state.requestController===controller)state.requestController=null;await refreshSessions().catch(()=>{});}
 }
 function queuedSessionKey(){return state.current?.id||'';}
@@ -1147,6 +1346,14 @@ async function submitComposer(){
   const written=$('#prompt').value.trim();if(!written&&!state.attachments.length)return;
   try{
     if(!await ensureSession())return;
+    if(isDhPrompt(written)){
+      const images=state.attachments.filter(isEnhanceableImage);
+      if(!state.attachments.length){toast('Attach one or more images first, then send /DH.');return;}
+      if(!images.length){toast('Use JPG, PNG, WebP, BMP or AVIF images with /DH.');return;}
+      const result=await runDhEnhance();
+      if(result.enhanced>0||result.failed>0)toastDhResult(result);
+      if(result.enhanced===0&&result.failed>0)return;
+    }
     const uploaded=state.attachments.length?await uploadAttachments():[];
     const prompt=written||'Please inspect the attached files and help me continue this project.';
     revokeAllAttachmentUrls();state.attachments=[];renderAttachments();state.followOutput=true;state.canResume=false;$('#prompt').value='';$('#prompt').style.height='';setPage('studio');state.activePermissionMode=state.permissionMode;state.activeThinking=state.thinkingEnabled;state.activeEffort=state.effort;scrollConversation(true);

@@ -3,13 +3,27 @@ import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { DATA } from './paths.mjs';
 import { writeJSON } from './config.mjs';
-import { nativeSessions } from './native-sessions.mjs';
+import { nativeSessions, nativeSessionId } from './native-sessions.mjs';
 import { sessionTranscript } from './transcript.mjs';
 
 export const profileFingerprint = p => createHash('sha256').update(JSON.stringify({ provider:p.provider, ...(p.id && p.id !== p.provider ? { profileId:p.id } : {}), model:p.model, baseUrl:p.baseUrl, auth:p.auth, adapter:p.adapter||'builtin', toolFormat:p.toolFormat||'native', modelAliases:p.modelAliases||{} })).digest('hex');
+// Resolve the exact account/model a session uses. A session can pick any model saved in its profile's model list.
+export function sessionProfile(config, session) {
+  const base = config.profiles[session?.profileId || session?.provider] || config.profiles[session?.provider];
+  if (!base) return null;
+  if (session.model && session.model !== base.model && (!Array.isArray(base.models) || base.models.includes(session.model))) return { ...base, model: session.model };
+  return base;
+}
 const baseProviderOf = profile => profile?.provider || profile?.id;
 const profileIdOf = profile => profile?.id || profile?.provider;
 const sessionProfileId = session => session?.profileId || session?.provider;
+const retireNativeId = (session, id) => {
+  const value = String(id ?? '').trim();
+  if (!value) return;
+  const retired = new Set(Array.isArray(session.ignoredNativeIds) ? session.ignoredNativeIds : []);
+  retired.add(value);
+  session.ignoredNativeIds = [...retired];
+};
 const cleanTitle = value => {
   const title = String(value ?? '').trim();
   if (!title || title.length > 200 || /[\r\n\0]/.test(title)) throw new Error('Enter a session title under 200 characters');
@@ -40,8 +54,13 @@ export class SessionStore {
     if (profileId !== provider) session.profileId = profileId; else delete session.profileId;
     if (profile.name) session.profileName = profile.name; else delete session.profileName;
     if (profile.contextWindow) session.contextWindow = profile.contextWindow; else delete session.contextWindow;
-    if (!sameBackend && session.sdkSessionId) { session.sdkSessionId = null; session.handoff = true; }
-    else if (!sameBackend && session.messages?.length) session.handoff = true;
+    if (!sameBackend) {
+      if (session.sdkSessionId) retireNativeId(session, session.sdkSessionId);
+      if (session.nativeSource) retireNativeId(session, nativeSessionId(session.nativeSource));
+      if (session.sdkSessionId || session.nativeSource) session.nativeSyncDisabled = true;
+      if (session.sdkSessionId) { session.sdkSessionId = null; session.handoff = true; }
+      else if (session.messages?.length) session.handoff = true;
+    }
     this.save(session); return session;
   }
   createConversation({workspace,profile,trusted,projectless=false,parentId=null,title}){if(parentId){const parent=this.get(parentId);if(!parent)throw new Error('Parent session not found');}const session=this.create({workspace,profile,trusted,title});session.projectless=projectless;if(parentId)session.parentId=String(parentId);this.save(session);return session;}
@@ -67,15 +86,32 @@ export class SessionStore {
     if (index >= targets.length) throw new Error('Message not found');
     const target = targets[index];
     const oldText = typeof messages[target].content === 'string' ? messages[target].content : '';
-    messages[target] = { ...messages[target], content: value };
-    session.messages = messages.slice(0, target + 1);
-    const transcript = sessionTranscript(session);
+    const transcript = sessionTranscript(session).map(event => ({ ...event }));
     const userEvents = transcript.flatMap((event, position) => event.type === 'message' && event.role === 'user' ? [position] : []);
     if (userEvents[index] !== undefined) {
       const eventIndex = userEvents[index];
-      transcript[eventIndex] = { ...transcript[eventIndex], text: value };
+      transcript[eventIndex] = { ...transcript[eventIndex], text: value, userIndex: index };
       session.transcript = transcript.slice(0, eventIndex + 1);
     } else session.transcript = transcript;
+    session.events = Array.isArray(session.events) ? session.events : [];
+    const eventUsers = session.events.flatMap((event, position) => event.type === 'message' && event.role === 'user' ? [position] : []);
+    let eventIndex = -1;
+    for (let position = 0; position < session.events.length; position++) {
+      const event = session.events[position];
+      if (event.type === 'message' && event.role === 'user' && Number(event.userIndex) === index) eventIndex = position;
+    }
+    if (eventIndex < 0 && eventUsers[index] !== undefined) eventIndex = eventUsers[index];
+    if (eventIndex >= 0) {
+      session.events = session.events.slice(0, eventIndex + 1);
+      if (session.events[eventIndex]?.type === 'message' && session.events[eventIndex]?.role === 'user') {
+        session.events[eventIndex] = { ...session.events[eventIndex], text: value, userIndex: index };
+      }
+    }
+    session.messages = messages.slice(0, target + 1).map((message, position) => position === target ? { ...message, content: value } : message);
+    if (userEvents[index] === undefined) session.transcript = sessionTranscript({ ...session, transcript: undefined });
+    retireNativeId(session, session.sdkSessionId);
+    if (session.nativeSource) retireNativeId(session, nativeSessionId(session.nativeSource));
+    session.nativeSyncDisabled = true;
     session.sdkSessionId = null;
     if (session.messages.length > 1) session.handoff = true; else delete session.handoff;
     session.status = 'idle'; session.error = null; session.usage = null; session.costUSD = null; session.durationMs = 0;
@@ -96,12 +132,16 @@ export class SessionStore {
   }
   syncNative(config,activeIds=new Set()){
     const local=this.list(),bySdk=new Map(local.filter(s=>s.sdkSessionId).map(s=>[s.sdkSessionId,s]));
+    const ignored=new Set(local.flatMap(s=>Array.isArray(s.ignoredNativeIds)?s.ignoredNativeIds:[]));
     for(const native of nativeSessions(config)){
+      if(ignored.has(native.sdkSessionId))continue;
       const existing=bySdk.get(native.sdkSessionId);if(existing&&activeIds.has(existing.id))continue;
+      if(existing&&existing.nativeSyncDisabled)continue;
       if(existing&&Number(existing.nativeSourceMtime||0)>=native.nativeSourceMtime)continue;
       const id=existing?.id||native.sdkSessionId,current=existing?this.get(id):null;
-      const profile=config.profiles[native.profileId]||config.profiles[native.provider]||{provider:native.provider,id:native.profileId,model:native.model};
-      writeJSON(this.path(id),{...current,...native,id,fingerprint:profileFingerprint(profile),projectless:current?.projectless||false,favorite:current?.favorite===true,parentId:current?.parentId||null,title:current?.title&&current.title!=='Untitled session'?current.title:native.title});
+      const base=config.profiles[native.profileId]||config.profiles[native.provider]||{provider:native.provider,id:native.profileId,model:native.model};
+      const profile=sessionProfile(config,{...native,provider:base.provider||native.provider,profileId:base.id||native.profileId})||base;
+      writeJSON(this.path(id),{...current,...native,id,model:profile.model||native.model,fingerprint:profileFingerprint(profile),events:Array.isArray(current?.events)?current.events:[],projectless:current?.projectless||false,favorite:current?.favorite===true,parentId:current?.parentId||null,title:current?.title&&current.title!=='Untitled session'?current.title:native.title});
     }
   }
   list() { return readdirSync(this.directory).filter(n=>/^[a-f0-9-]{36}\.json$/.test(n)).flatMap(n=>{try{return [this.get(n.slice(0,-5))];}catch{return [];}}).sort((a,b)=>b.updated.localeCompare(a.updated)).map(({messages,events,...s})=>s); }

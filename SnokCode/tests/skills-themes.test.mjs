@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 const temp = mkdtempSync(join(tmpdir(), 'snokcode-skills-tests-'));
 process.env.PORTABLE_AI_DATA_DIR = join(temp, 'data');
 const skills = await import('../lib/skills.mjs');
@@ -28,6 +30,29 @@ test('snok-designer-v1 ships built in and is enabled by default', () => {
   const skill = skills.publicSkills().find(s => s.id === 'snok-designer-v1');
   assert.ok(skill); assert.equal(skill.enabled, true); assert.equal(skill.source, 'bundled'); assert.match(skill.description, /Snok/);
   assert.equal(skill.folder, undefined); assert.equal(skill.file, undefined, 'absolute paths are not sent to the browser');
+});
+test('hallmark ships built in with 50 themes, working scripts and responsive review support', () => {
+  const skill = skills.publicSkills().find(s => s.id === 'hallmark');
+  assert.ok(skill); assert.equal(skill.enabled, true); assert.equal(skill.source, 'bundled'); assert.match(skill.description, /Hallmark/);
+  const dir = fileURLToPath(new URL('../skills/hallmark', import.meta.url));
+  assert.match(readFileSync(join(dir, 'SKILL.md'), 'utf8'), /## The Floor/);
+  const themesDir = join(dir, 'references', 'themes');
+  const themeFiles = readdirSync(themesDir).filter(f => f.endsWith('.md') && f !== 'README.md');
+  const themeImages = readdirSync(themesDir).filter(f => f.endsWith('.jpg'));
+  assert.equal(themeFiles.length, 50); assert.equal(themeImages.length, 50);
+  const index = JSON.parse(readFileSync(join(themesDir, 'index.json'), 'utf8'));
+  assert.equal(index.themes.length, 50);
+  assert.ok(index.themes.some(t => t.slug === 'cobalt') && index.themes.some(t => t.slug === 'werkstatt'));
+  const list = spawnSync(process.execPath, [join(dir, 'scripts', 'theme.mjs'), 'list'], { encoding: 'utf8' });
+  assert.equal(list.status, 0, list.stderr); assert.match(list.stdout, /Almanac/); assert.match(list.stdout, /Werkstatt/);
+  const deal = spawnSync(process.execPath, [join(dir, 'scripts', 'theme.mjs'), 'deal', '--genre', 'modern-minimal', '--prompt', 'landing page for a developer API', '--log', join(temp, 'deal-log.json')], { encoding: 'utf8' });
+  assert.equal(deal.status, 0, deal.stderr); assert.match(deal.stdout, /^deal:/m); assert.match(deal.stdout, /Cobalt|Console|Lumen/);
+  assert.ok(existsSync(join(dir, 'scripts', 'sloplint.mjs'))); assert.ok(existsSync(join(dir, 'scripts', 'sloplint-render.mjs')));
+  assert.ok(existsSync(join(dir, 'node_modules', 'puppeteer-core', 'package.json')), 'puppeteer-core is bundled so --render works offline');
+  const prompt = skills.skillsPrompt();
+  assert.match(prompt.append, /hallmark: .*Never use it on an existing design/);
+  const expanded = skills.expandSlashCommand('/hallmark build a landing page');
+  assert.match(expanded, /skills\/hallmark\/SKILL\.md/); assert.match(expanded, /build a landing page/);
 });
 test('user skills are discovered; toggles persist; bad input is rejected', () => {
   addUserSkill('my-notes', '---\nname: my-notes\ndescription: Use for meeting notes.\n---\n# Notes');
@@ -64,10 +89,26 @@ test('the agent receives enabled skills in its system prompt and may read their 
   const p = readConfig().profiles.lmstudio, store = new SessionStore(join(temp, 'sessions')), s = store.create({ workspace: temp, profile: p, trusted: true }), seen = [];
   const manager = new AgentManager(store, { executable: () => '/fixture/claude', sdkLoader: async () => ({ query: ({ options }) => (async function* () { seen.push(options); yield { type: 'result', is_error: false }; })() }) });
   await (await manager.start(s.id, 'hello')).promise;
-  assert.equal(seen[0].systemPrompt.preset, 'claude_code'); assert.match(seen[0].systemPrompt.append, /snok-designer-v1/); assert.ok(seen[0].additionalDirectories.some(d => d.endsWith('skills')));
+  assert.equal(seen[0].systemPrompt.preset, 'claude_code'); assert.match(seen[0].systemPrompt.append, /snok-designer-v1/); assert.match(seen[0].systemPrompt.append, /same language/i); assert.ok(seen[0].additionalDirectories.some(d => d.endsWith('skills')));
   only([]);
   await (await manager.start(s.id, 'again')).promise;
-  assert.equal(seen[1].systemPrompt.append, undefined); assert.equal(seen[1].additionalDirectories, undefined);
+  assert.match(seen[1].systemPrompt.append, /same language/i); assert.doesNotMatch(seen[1].systemPrompt.append, /snok-designer-v1/); assert.equal(seen[1].additionalDirectories, undefined);
+  only(skills.publicSkills().map(s => s.id));
+});
+test('expandSlashCommand expands /DH and enabled skills case-insensitively', () => {
+  only([]);
+  const dh = skills.expandSlashCommand('/DH');
+  assert.match(dh, /\/DH/);
+  assert.match(dh, /facial features/i);
+  assert.match(dh, /unchanged/i);
+  const dhTask = skills.expandSlashCommand('/dh أصلح الألوان وأجعل الصورة أوضح');
+  assert.match(dhTask, /facial features/i);
+  assert.match(dhTask, /أصلح الألوان وأجعل الصورة أوضح/);
+  only(['snok-designer-v1']);
+  const skill = skills.expandSlashCommand('/Snok-Designer-V1 fix layout');
+  assert.match(skill, /snok-designer-v1/);
+  assert.match(skill, /fix layout/);
+  assert.equal(skills.expandSlashCommand('/unknown-skill'), '/unknown-skill');
   only(skills.publicSkills().map(s => s.id));
 });
 test('dashboard serves skills, the model catalog and the SnokOS logo', async t => {
@@ -76,6 +117,7 @@ test('dashboard serves skills, the model catalog and the SnokOS logo', async t =
   assert.equal((await fetch(`${app.origin}/api/skills`)).status, 401);
   const list = (await (await fetch(`${app.origin}/api/skills`, { headers: h })).json()).skills;
   assert.ok(list.find(s => s.id === 'snok-designer-v1').enabled);
+  assert.ok(list.find(s => s.id === 'hallmark').enabled);
   const off = await fetch(`${app.origin}/api/skills`, { method: 'POST', headers: h, body: JSON.stringify({ id: 'snok-designer-v1', enabled: false }) });
   assert.equal((await off.json()).skills.find(s => s.id === 'snok-designer-v1').enabled, false);
   assert.equal((await fetch(`${app.origin}/api/skills`, { method: 'POST', headers: h, body: JSON.stringify({ id: 'nope', enabled: true }) })).status, 400);
@@ -85,6 +127,9 @@ test('dashboard serves skills, the model catalog and the SnokOS logo', async t =
   const logo = await fetch(`${app.origin}/logo.png`); assert.equal(logo.status, 200); assert.equal(logo.headers.get('content-type'), 'image/png');
   assert.deepEqual(Buffer.from(await logo.arrayBuffer()), readFileSync(new URL('../dashboard/assets/SnokOS.png', import.meta.url)));
   assert.match(await (await fetch(app.origin)).text(), /src="\/logo\.png"/);
+  const enhancer = await fetch(`${app.origin}/image-enhance.js`);
+  assert.equal(enhancer.status, 200);
+  assert.match(await enhancer.text(), /export async function enhanceImageFile/);
 });
 test('model catalog entries are valid Ollama pulls', () => {
   assert.equal(CATALOG.length, 4); assert.equal(CATALOG_TOTAL_GB, 4.9);

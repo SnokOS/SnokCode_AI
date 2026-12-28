@@ -38,8 +38,10 @@ test('composer exposes deep thinking and effort controls, and Turbo replaces Unr
 test('composer exposes slash commands, web-search warning, resume, notifications and message actions',()=>{
   for(const id of ['capability-warning','capability-warning-text','capability-warning-continue','capability-warning-stop','slash-menu','resume','notifications','notifications-card','notifications-enabled','notification-duration','notifications-test','notification-sounds-enabled','notification-volume','notification-volume-label','notification-sound-test','notification-sound-preview','message-nav-tip','web-search-card','search-engine','searxng-url','exa-key','save-search','test-search','search-results'])assert.ok(html.includes(`id="${id}"`),id);
   assert.match(js,/SLASH_COMMANDS/);assert.match(js,/web_search_warning/);assert.match(js,/startEditUserMessage/);assert.match(js,/resumeRun/);
+  assert.match(js,/token:DH_TOKEN/);assert.match(js,/token:'\/skills'/);assert.match(js,/group:'Actions'/);assert.match(js,/group:'Skills'/);
+  assert.match(js,/from '\/image-enhance\.js'/);assert.match(js,/runDhEnhance/);assert.match(js,/isDhPrompt/);
   assert.match(js,/skipUserMessage:true/);assert.match(js,/message-actions/);assert.match(js,/playNotificationSound/);assert.match(js,/SOUND_CUES/);
-  assert.match(css,/\.capability-warning\{/);assert.match(css,/\.slash-menu\{/);assert.match(css,/\.notifications\{/);assert.match(css,/@keyframes notification-timer/);assert.match(css,/\.message-actions\{/);assert.match(css,/\.resume-btn\{/);assert.match(css,/\.message-nav-tip\{/);
+  assert.match(css,/\.capability-warning\{/);assert.match(css,/\.slash-menu\{/);assert.match(css,/\.slash-group\{/);assert.match(css,/\.slash-group-wrap\{/);assert.match(css,/\.notifications\{/);assert.match(css,/@keyframes notification-timer/);assert.match(css,/\.message-actions\{/);assert.match(css,/\.resume-btn\{/);assert.match(css,/\.message-nav-tip\{/);
   assert.match(icons,/bell:/);
 });
 test('drag and drop, project actions, message jump dots, attachment previews and image editor exist',()=>{
@@ -70,6 +72,17 @@ test('writing direction is detected automatically per language and applied acros
   assert.match(css, /\.queued-text\[dir="rtl"\]/);
   assert.match(css, /\.message-nav-tip\[dir="rtl"\]/);
   assert.match(css, /\.thinking-step>div\[dir="rtl"\]/);
+});
+test('composer has a separate AI provider picker that filters the model list by provider', () => {
+  for (const id of ['composer-provider', 'composer-provider-menu', 'composer-provider-label', 'composer-model', 'composer-model-menu', 'composer-model-label']) assert.ok(html.includes(`id="${id}"`), id);
+  for (const name of ['selectComposerProvider', 'ensureProviderModels', 'openProviderMenu', 'closeProviderMenu', 'selectedComposerProfile']) assert.match(js, new RegExp(`(?:async )?function ${name}\\(`), name);
+  assert.match(js, /api\('\/api\/models',\{profileId\}\)/);
+  assert.match(js, /data-profile-id=/);
+  assert.match(js, /data-refresh-models/);
+  assert.match(css, /\.composer-provider-control\{/);
+  assert.match(css, /\.composer-provider-menu\{/);
+  assert.match(css, /\.composer-model-option-meta\{/);
+  assert.match(css, /\.composer-model-refresh\{/);
 });
 test('the root of the project holds only the launchers and the markdown files; everything else is in SnokCode', () => {
   const root = new URL('../../', import.meta.url);
