@@ -4,7 +4,10 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA } from './paths.mjs';
 import { PROVIDERS, discoverModels } from './providers.mjs';
+import { NON_CHAT, scoreModel, isLoopback } from './free-models.mjs';
 import { readConfig, writeJSON } from './config.mjs';
+
+export { scoreModel };
 
 export const AUTOFREE_ID = 'autofree';
 export const MAX_FAILOVERS = 6;
@@ -19,22 +22,6 @@ export function loadState() {
 }
 export function saveState(state) { mkdirSync(DATA, { recursive: true }); writeJSON(file(), state); return state; }
 
-const NON_CHAT = /embed|whisper|tts|audio|speech|transcri|moderat|guard|rerank|image|diffusion|flux|stable-|dall|clip|ocr|safety|translat|classif|bge-|e5-|sdxl/i;
-const SCORES = [[/gpt-oss-120b/, 18], [/gpt-oss/, 12], [/gemini-(2\.5|3(\.\d)?)-pro/, 20], [/gemini-(2\.5|3(\.\d)?)-flash(?!-lite)/, 16], [/flash-lite/, 8], [/gemini-(2\.0|1\.5-pro)/, 8],
-  [/deepseek-(r1|v3)/, 14], [/kimi-k2|moonshot/, 14], [/qwen3-coder|qwen2\.5-coder/, 12], [/qwen3/, 9], [/glm-4/, 9], [/llama-?3\.3|llama-?4/, 9], [/llama-?3\.1/, 5],
-  [/mistral-large|devstral|codestral|magistral/, 10], [/nemotron/, 6], [/coder/, 5], [/instruct|chat/, 1]];
-// Higher is better. Reliable cloud free tiers rank first, OpenRouter ":free" models (a shared pool) next, local models last (they never run out, so they are the safety net).
-export function scoreModel(model, kind) {
-  const id = String(model).toLowerCase(); let score = 0;
-  const size = id.match(/(\d+(?:\.\d+)?)\s*b(?![a-z])/); if (size) score += Math.min(Number(size[1]), 400) / 5;
-  for (const [pattern, value] of SCORES) if (pattern.test(id)) { score += value; break; }
-  if (/preview|experimental|-exp\b/.test(id)) score -= 1;
-  if (/(^|[^0-9.])[1-4](\.\d)?b\b/.test(id)) score -= 6;
-  if (/mini|small|tiny|nano/.test(id)) score -= 2;
-  return Math.round((score + (kind === 'tier' ? 20 : kind === 'free' ? 12 : 0)) * 10) / 10;
-}
-
-const isLoopback = url => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])([:/]|$)/i.test(String(url || ''));
 const baseProviderOf = (id, profile) => profile?.provider && PROVIDERS[profile.provider] ? profile.provider : (PROVIDERS[id] ? id : profile?.provider || id);
 async function openRouterFree(profile, fetcher) {
   const base = (profile.baseUrl || PROVIDERS.openrouter.baseUrl).replace(/\/+$/, '');

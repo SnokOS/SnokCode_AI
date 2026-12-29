@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { ROOT, DATA, RUNTIME, LOGS, CHAT_WORKSPACE } from '../lib/paths.mjs';
 import { readConfig, publicConfig, saveProfile, activateProfile, deleteProfile, cleanModel, redact, validateBaseURL, savePreferences, publicPreferences } from '../lib/config.mjs';
 import { PROVIDERS, discoverModels, testConnection } from '../lib/providers.mjs';
+import { discoverFreeModels } from '../lib/free-models.mjs';
 import { runtimeStatus, installRuntime, rollbackRuntime, listLogs } from '../lib/runtime.mjs';
 import { SessionStore } from '../lib/sessions.mjs';
 import { AgentManager } from '../lib/agent.mjs';
@@ -30,6 +31,7 @@ import { pickWorkspace } from '../lib/workspace-picker.mjs';
 import { attachmentFile, removeAttachments, resolveAttachments, saveAttachments } from '../lib/attachments.mjs';
 import { projectSettings, setProjectSettings } from '../lib/projects.mjs';
 import { searchWeb, searchSettings } from '../lib/web-search.mjs';
+import { exportData, importData } from '../lib/data-manager.mjs';
 
 async function defaultRevealWorkspace(target){
   const platform=process.platform;
@@ -114,6 +116,16 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
       if(url.pathname==='/api/config'&&req.method==='GET')return json(res,200,publicConfig());
       if(url.pathname==='/api/preferences'&&req.method==='GET')return json(res,200,{preferences:publicPreferences(readConfig())});
       if(url.pathname==='/api/preferences'&&req.method==='POST')return json(res,200,{preferences:savePreferences(body).preferences});
+      if(url.pathname==='/api/data/export'&&req.method==='POST'){
+        if(manager.runs.size)throw new Error('Stop active turns before exporting data');
+        return json(res,200,exportData({password:typeof body.password==='string'?body.password:'',ui:body.ui}));
+      }
+      if(url.pathname==='/api/data/import'&&req.method==='POST'){
+        if(manager.runs.size)throw new Error('Stop active turns before importing data');
+        const payload=body.payload!==undefined?body.payload:(body.format==='snokcode-data'?body:body.data);
+        const mode=body.mode==='merge'?'merge':'replace';
+        return json(res,200,importData(payload,{password:typeof body.password==='string'?body.password:'',mode}));
+      }
       if(url.pathname==='/api/config/key'&&req.method==='GET'){
         const provider=url.searchParams.get('provider')||url.searchParams.get('profileId')||url.searchParams.get('id'),config=readConfig(),profile=config.profiles[provider];
         if(!profile&&!PROVIDERS[provider])throw new Error('Unknown provider');
@@ -140,8 +152,22 @@ export async function startDashboard({port=Number(process.env.PORTABLE_AI_PORT||
         return json(res,200,deleteProfile(body.profileId||body.provider||body.id));
       }
       if(url.pathname==='/api/models'&&req.method==='POST'){
-        const {profile}=resolveProfileInput(body);
-        return json(res,200,{models:await discoverModels(profile)});
+        const {profile,preset}=resolveProfileInput(body);
+        const freeOnly=body.freeOnly===true;
+        if(preset.virtual||profile.auth==='login')return json(res,200,{models:[],freeModels:[],freeCount:0,totalCount:0,freeTier:false,local:false,freeKind:null,freeOnly});
+        const allModels=await discoverModels(profile);
+        const free=await discoverFreeModels(profile,{models:allModels});
+        const freeModels=free.models;
+        return json(res,200,{
+          models:freeOnly?freeModels:allModels,
+          freeModels,
+          freeCount:free.freeCount,
+          totalCount:free.totalCount,
+          freeTier:free.freeTier,
+          local:free.local,
+          freeKind:free.kind,
+          freeOnly
+        });
       }
       if(url.pathname==='/api/connection/test'&&req.method==='POST'){
         const {profile}=resolveProfileInput(body);

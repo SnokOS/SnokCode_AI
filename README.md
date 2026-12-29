@@ -1,6 +1,6 @@
 # SnokCode AI — One USB. Any Model.
 
-> **Snok Code AI** is a fully portable AI coding studio by **[SnokOS](https://github.com/SnokOS)**. Run a complete agent workspace from a USB drive or any folder — no global installation required. Connect multiple accounts and models from the same provider, use multiple Custom API endpoints, and let **Auto:FREE** pick the best free model automatically.
+> **Snok Code AI** is a fully portable AI coding studio by **[SnokOS](https://github.com/SnokOS)**. Run a complete agent workspace from a USB drive or any folder — no global installation required. Connect multiple accounts and models from the same provider, use multiple Custom API endpoints, discover free models automatically when selecting a provider, and let **Auto:FREE** pick the best free model automatically.
 
 > **Build The Future With SnokOS.**
 
@@ -35,10 +35,13 @@
 - [Queued Messages](#queued-messages)
 - [Notifications & Sounds](#notifications--sounds)
 - [Media Preview & Image Editor](#media-preview--image-editor)
+- [Language Detection & Writing Direction](#language-detection--writing-direction)
+- [Slash Commands & /DH](#slash-commands--dh)
 - [Appearance](#appearance)
 - [Local Models & Downloads](#local-models--downloads)
 - [Version Management & Updates](#version-management--updates)
 - [Skills & Snok Agent AI Team](#skills--snok-agent-ai-team)
+- [Data Manager (Import / Export)](#data-manager-import--export)
 - [Configuration & Data](#configuration--data)
 - [Security & Privacy](#security--privacy)
 - [Development & Testing](#development--testing)
@@ -54,7 +57,7 @@
 Everything stays inside the project folder:
 
 - **Portable runtime** — Node.js, the pinned official agent runtime, and the Agent SDK live in `SnokCode/engine/`.
-- **Portable data** — provider settings, credentials, sessions, attachments, skills, Auto:FREE state, caches, and logs live in `SnokCode/data/`.
+- **Portable data** — provider settings, credentials, sessions, attachments, skills, Auto:FREE state, caches, and logs live in `SnokCode/data/`; back up or restore settings, provider accounts, API keys, and preferences anytime from **Settings → Data Manager**.
 - **Portable models** — local `.gguf` model files live in `SnokCode/models/`.
 - **Cross-platform** — Windows, Linux, and macOS runtimes can coexist on the same drive.
 
@@ -86,11 +89,16 @@ Everything stays inside the project folder:
 - **Queued messages while the agent works** — type a follow-up while a turn is running and it waits in a compact **Queued Messages** panel above the composer. Each item has **Send now**, **Edit**, and **Delete** actions, and the queue sends automatically when the agent finishes.
 - **Notification sounds for every state** — short musical cues synthesized locally for start, success, failure, stop, interruption, timeout, approval, question, warning, and info. Control sounds on/off, volume, display duration, and preview any state from **Settings → Notifications**.
 - **Upgraded media preview & image editor** — **Back** / **Forward** history (also `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`), live zoom slider with `+` / `−` / **Fit**, live size and delete controls for the selected shape or text, and a **Save edits** button, alongside crop, draw, text, rectangle, arrow, eraser, blur/mosaic, and rotate tools.
-- **Automatic writing direction (RTL/LTR)** — the dashboard detects the language of each text as you type and renders Arabic/Hebrew right-to-left and English/Latin left-to-right across the composer, messages, streaming output, thinking steps, queued messages, titles, search, dialogs, and media text. Code blocks and inline code stay left-to-right, and mixed Arabic/English text follows the dominant language.
+- **Automatic language detection, matching replies & writing direction (RTL/LTR)** — detects 28 languages from your latest message (ignoring code, URLs, and file paths) and instructs the agent to reply in the same language, switching automatically when you switch languages. The dashboard renders Arabic, Hebrew, Persian, and Urdu right-to-left and English/Latin left-to-right across the composer, messages, streaming output, thinking steps, queued messages, titles, search, dialogs, and media text; code blocks and inline code stay left-to-right, and mixed text follows the dominant language.
+- **AI Provider & Models pickers with automatic free-model discovery** — the composer has two separate dropdowns: **AI Provider** (every configured account with saved/free model counts, plus Auto:FREE) and **Models** (only the selected provider/account's models). Selecting a provider automatically discovers and fetches its free chat models — OpenRouter `:free`/zero-priced models, free-tier providers (Gemini, Groq, Cerebras, Mistral, SambaNova, NVIDIA NIM, Hugging Face), and local Ollama/LM Studio/Custom loopback models — and lists them first in a **Free models** group with **Free** badges, followed by **Saved models** and **Other models**. Settings → Providers also auto-discovers free models for the selected account and tags them in the checklist; the refresh button re-queries the provider.
+- **Slash menu with Actions & Skills + `/DH`** — the `/` menu groups built-in **Actions** and enabled **Skills** (each skill appears as `/<skill-id>`). `/skills` opens **Settings → Skills**. `/DH` automatically repairs and enhances attached JPG/PNG/WebP/BMP/AVIF images — white balance, tone, vibrance, and sharpness — while preserving facial features, identity, and geometry; extra text after `/DH` is passed as an additional request.
+- **Hallmark design skill bundled** — **Hallmark v2.0.0** ships built in with 50 ready themes (`.md` + preview `.jpg`), a hard design floor, responsive review across screen sizes, and helper scripts (`theme.mjs`, `sloplint.mjs`, `capture.mjs`, `refcheck.mjs`, `picture.mjs`, `imagegen.mjs`). Invoke it with `/hallmark`, `/hallmark redesign <path>`, `/hallmark audit <path>`, or a matching design request.
+- **Data Manager in Settings** — export or import all app settings and preferences, all provider accounts, saved API keys, and the **model count per provider only** (full model lists are intentionally omitted from exports). Choose a password to lock the exported file (AES-256-GCM + scrypt), then import plain or encrypted backups in **Replace** or **Merge** mode.
+- **Save & resend fixed** — editing a user message now updates the stored message, drops later turns, resets native session state, and reliably resends the edited prompt. `Ctrl+Enter` / `Cmd+Enter` saves, `Esc` cancels, and editing is blocked while a turn is running.
 - **Left-edge message quick-jump rail** — slim dots on the left edge of the conversation with a glowing active dot and a hover preview tooltip for jumping between your messages.
 - **Project actions** — the `+` button starts a new chat inside a project without stopping the current one; the `⋮` menu copies the project name, edits its display name, reveals it in the file manager, or deletes the project's dashboard sessions and attachments while keeping project files on disk.
 - **Drag & drop attachments** — drop files onto the composer with a visual overlay and the same size/count validation as the attachment picker.
-- **Composer & reliability upgrades** — deep thinking and effort controls, persistent Turbo mode, slash commands, web-search warning with continue/stop fallback, message copy/edit, resume, and clearer timeout handling.
+- **Composer & reliability upgrades** — deep thinking and effort controls, persistent Turbo mode, web-search warning with continue/stop fallback, message copy/edit with fixed Save & resend, resume, and clearer timeout handling.
 - **Launcher & local-model fixes** — launcher menu options 7 and 8 now run correctly, and local model setup falls back gracefully when `zstd` is unavailable.
 
 ---
@@ -116,22 +124,28 @@ Everything stays inside the project folder:
 | **18 Provider Entries** | 17 provider presets plus the virtual **Auto:FREE** provider |
 | **Multi-Account Providers** | Add multiple accounts for the same provider, including multiple Custom API endpoints |
 | **Multi-Model Accounts** | Save and pick from multiple models per account in the composer |
+| **Composer Provider & Model Pickers** | Separate AI Provider and Models dropdowns; selecting a provider auto-discovers and lists its free models first with Free badges; saved/free model counts and refresh discovery |
 | **Auto:FREE** | Discovers free models from saved providers, ranks them, and fails over automatically |
 | **Portable Runtime** | Node.js, agent runtime, caches, settings, and app data stay in the project folder |
 | **Studio Dashboard** | Streaming chat, Markdown, code highlighting, tool timeline, approvals, attachments, context meter, inspector, and top-right notifications |
 | **Queued Messages** | Queue follow-ups while the agent works; auto-send on completion or send now / edit / delete each item |
 | **Notifications & Sounds** | Per-state musical cues with enable/disable, volume, duration, and state preview in Settings |
 | **Media Editor** | Crop, draw, text, shapes, arrows, eraser, blur/mosaic, rotate, Back/Forward history, live zoom, element scaling, Save edits |
+| **`/DH` Image Enhancement** | Auto-fix colors, tone, vibrance, and sharpness of attached images while preserving facial features and geometry |
+| **Save & Resend** | Edit a user message, drop later turns, and resend reliably; `Ctrl+Enter` / `Cmd+Enter` saves, `Esc` cancels |
 | **Projects & Files** | Project menu (copy name, settings, reveal, delete keeping disk files), new chat in project, drag & drop attachments |
 | **Message Navigation** | Left-edge quick-jump dots with active glow and hover preview tooltips |
-| **Automatic Writing Direction** | Detects Arabic/Hebrew (RTL) vs English/Latin (LTR) across composer, messages, titles, search, dialogs, and media text; code stays LTR |
+| **Language Detection & Replies** | Detects 28 languages and instructs the agent to reply in the user's language; switches automatically; keeps code and paths unchanged |
+| **Automatic Writing Direction** | Detects RTL (Arabic/Hebrew/Persian/Urdu) vs LTR across composer, messages, titles, search, dialogs, and media text; code stays LTR |
+| **Slash Actions & Skills** | `/` menu groups built-in Actions and enabled Skills; `/skills` opens Skills settings; invoke skills with `/<skill-id>` |
 | **Session Management** | Rename sessions, favorites with a star, sub-conversation folders, search, and delete |
 | **Project + Normal Chats** | Work inside a selected folder or start an agent conversation without attaching a project |
 | **Local Models** | Ollama, LM Studio, GGUF model files, hardware fit lights, Hugging Face & Ollama search, resumable downloads |
 | **Three Adapter Modes** | Built-in Chat Completions, external `claude-adapter`, and OpenAI Responses API |
 | **Appearance** | `snok-designer` default palette, six extra palettes, dark/light themes, custom accent colour |
 | **Version Management** | App updates from `SnokOS/SnokCode_AI`, runtime repair, and rollback |
-| **Skills** | Built-in and user skills with on/off switches, including `snok-designer-v1` |
+| **Skills** | Built-in and user skills with on/off switches, including `snok-designer-v1` and bundled **Hallmark v2.0.0** (50 themes, responsive review) |
+| **Data Manager** | Export/import all settings, preferences, provider accounts, saved API keys, and model counts per provider; optional password encryption; replace or merge import |
 | **Cross-Platform** | Windows, Linux, and macOS runtimes can coexist on the same portable drive |
 
 ---
@@ -218,9 +232,13 @@ SnokCode-AI/
 ├── CHANGELOG.md              Version history
 └── SnokCode/
     ├── dashboard/            Studio dashboard (HTML, CSS, JS, server)
+    │   └── image-enhance.js  /DH automatic image enhancement
     ├── lib/                  Providers, sessions, Auto:FREE, updates, runtime, skills
+    │   ├── data-manager.mjs  Data Manager export / import + encryption
+    │   ├── free-models.mjs   Automatic free-model discovery per provider
+    │   └── language.mjs      Language detection and response-language instructions
     ├── tools/                Launcher, bootstrap, provider and local-model scripts
-    ├── skills/               Built-in agent skills
+    ├── skills/               Built-in agent skills (including hallmark with 50 themes)
     ├── tests/                Automated test suite
     ├── docs/                 Screenshots and documentation assets
     ├── models/               Local .gguf model files
@@ -250,6 +268,29 @@ The **Saved accounts** card lists every account for the selected provider. From 
 - Tick the models you want in the checklist, or use **Select all** / **Clear**.
 - Selected models appear as removable chips and are shown in the composer model picker grouped under their account.
 - Switching models in the composer keeps the current chat history when possible; switching to another provider/account replays recent context automatically.
+
+### Composer provider & model pickers
+
+The composer bottom bar has two separate pickers:
+
+- **AI Provider** — lists every configured provider account (with saved and discovered free model counts), plus **Auto:FREE**. Choosing a provider makes it active and opens its model list.
+- **Models** — lists only the models for the selected provider/account. Selecting a provider automatically discovers and fetches its free chat models and shows them first in a **Free models** group with **Free** badges, followed by **Saved models** and **Other models**. Use the refresh button in the menu header to re-query the provider.
+- Both pickers support keyboard navigation (`↑` / `↓` / `Home` / `End`, `Esc` to close). Switching is disabled while a turn is running or when viewing a read-only legacy session.
+
+### Automatic free-model discovery
+
+When you select a provider in the composer or in **Settings → Providers**, Snok Code AI queries the provider's model endpoint and filters free chat models automatically:
+
+| Provider type | Free models detected |
+|---|---|
+| **OpenRouter** | Models ending in `:free` or reporting zero prompt/completion pricing |
+| **Free-tier providers** (Google Gemini, Groq, Cerebras, Mistral AI, SambaNova, NVIDIA NIM, Hugging Face) | Chat models from the provider's model list (embeddings, audio, image, guard, and rerank models are excluded) |
+| **Local providers** (Ollama, LM Studio, and Custom API loopback endpoints) | All local chat models |
+| **Paid providers** (Anthropic, OpenAI, DeepSeek, Together AI, Fireworks AI, xAI) | No free models unless the provider explicitly marks one as free |
+
+- **Settings → Providers** — selecting a saved account automatically fetches its free models, shows them in the model checklist with **Free** tags, and reports the count in the provider message. Press **Discover models** to list all models (paid and free).
+- **Composer** — the **Free models** group is ranked with stronger free models first; the provider picker shows saved and free counts once discovery completes.
+- Implementation: `SnokCode/lib/free-models.mjs` (`discoverFreeModels`, `freeModelsFromList`, `freeKindFor`, `isChatModel`, `scoreModel`), `SnokCode/lib/providers.mjs` (`discoverModels`), and `POST /api/models` (`freeOnly: true` returns only free models).
 
 ### Custom API endpoints
 
@@ -341,6 +382,53 @@ Click any image attachment to open the media dialog:
 
 ---
 
+## Language Detection & Writing Direction
+
+Snok Code AI adapts to the language you write in — both in the agent's replies and in the dashboard layout.
+
+### Automatic language detection & matching replies
+
+- **28 languages detected** — Arabic, Hebrew, Persian, Urdu, Syriac, English, French, German, Spanish, Portuguese, Italian, Dutch, Turkish, Indonesian, Vietnamese, Polish, Swedish, Russian, Ukrainian, Greek, Armenian, Hindi, Bengali, Thai, Chinese, Japanese, and Korean.
+- **Same-language replies** — before each turn, the backend detects the language of the user's latest message (ignoring code blocks, inline code, URLs, markup, and file paths) and adds a response-language instruction so the agent answers in that language for the entire turn, including explanations and summaries.
+- **Automatic switching** — when you switch languages, the agent switches with you. For slash-only prompts, detection falls back to the most recent user message in the session.
+- **Technical text preserved** — code, commands, file paths, identifiers, and technical terms stay unchanged.
+- Implementation: `SnokCode/lib/language.mjs` (`detectLanguage`, `responseLanguageInstruction`), applied in `SnokCode/lib/agent.mjs`.
+
+### Automatic writing direction (RTL / LTR)
+
+- The dashboard mirrors the detector in `SnokCode/dashboard/app.js` (`detectTextInfo`, `applyAutoDirection`) and sets `dir` and `lang` automatically on the composer, messages, streaming output, thinking steps, queued messages, session titles, search, dialogs, and media text.
+- Arabic, Hebrew, Persian, and Urdu render right-to-left; English and other LTR languages render left-to-right; mixed text follows the dominant language.
+- Code blocks, inline code, tool input/output, and file paths stay left-to-right.
+
+---
+
+## Slash Commands & /DH
+
+Type `/` in the composer to open the slash menu. Suggestions are grouped into **Actions** and **Skills**:
+
+| Group | Commands | What it does |
+|---|---|---|
+| **Actions** | `/model`, `/DH`, `/skills`, `/project`, `/new`, `/think`, `/effort`, `/search`, `/settings`, `/terminal`, `/help` | Built-in studio actions |
+| **Skills** | `/hallmark`, `/snok-designer-v1`, and any other enabled skill | Inserts the skill command and runs it with the agent |
+
+- **`/skills`** — opens **Settings → Skills** and scrolls to the Skills card.
+- **`/model`** — opens the composer model picker.
+- Enabled skills appear as `/<skill-id>` in the Skills group; disabled skills stay hidden until you enable them in **Settings → Skills**.
+- Use `↑` / `↓` to move, `Tab` or `Enter` to choose, and `Esc` to close the menu.
+
+### `/DH` — automatic image repair & enhancement
+
+Attach one or more images (JPG, PNG, WebP, BMP, or AVIF), then type `/DH` (optionally with extra instructions) and send — or pick `/DH` from the slash menu to enhance the attached images immediately:
+
+- **What it does** — automatically repairs and enhances attached images in the browser: gentle gray-world white balance, auto levels and gamma, skin-protected vibrance, and luminance unsharp-mask sharpening.
+- **Faces stay unchanged** — enhancement is pixel-only color, tone, and sharpness work with skin protection; it never warps, crops, regenerates, or alters facial features, identity, or geometry.
+- **Output** — enhanced images replace the attachments as `dh-<name>.jpg` (or `.png` when transparency is present) and are sent with your message; the agent inspects them and confirms the improvements in your language.
+- **Extra instructions** — text after `/DH` (for example `/DH make it brighter and warmer`) is passed to the agent as an additional request.
+- **Safety limits** — already enhanced `dh-*` files and unsupported formats are skipped; large images are scaled or compressed to stay within attachment limits.
+- Implementation: `SnokCode/dashboard/image-enhance.js` (`enhanceImageData`, `enhanceImageFile`, `isDhPrompt`) and `SnokCode/lib/skills.mjs` (`expandSlashCommand`).
+
+---
+
 ## Appearance
 
 Open **Settings → Appearance**:
@@ -393,8 +481,61 @@ After applying an app or runtime update, restart Snok Code AI.
 
 ## Skills & Snok Agent AI Team
 
-- **Skills** — enable or disable built-in and user skills in **Settings → Skills**. Built-in skills include `snok-designer-v1`, enabled by default. Add your own by placing a folder with a `SKILL.md` inside `SnokCode/data/skills`.
+- **Skills** — enable or disable built-in and user skills in **Settings → Skills** (or run `/skills` in the composer). Enabled skills are offered to the agent and appear in the `/` slash menu under **Skills**, so you can invoke one with `/<skill-id>`.
+- **Bundled skills** — include `snok-designer-v1` (enabled by default) and **Hallmark v2.0.0** (`hallmark`, enabled by default), a website design skill with:
+  - **50 ready themes** — each theme has a `.md` guide and a preview `.jpg` in `SnokCode/skills/hallmark/references/themes`, plus a theme index.
+  - **Design floor & responsive review** — hard rules against generic generated-looking UI, plus rendered responsive checks across screen sizes before delivery.
+  - **Helper scripts** — `scripts/theme.mjs` (deal themes, scaffold `tokens.css` / `base.css`, find photos, log builds), `scripts/sloplint.mjs` (lint pages and run `--render` responsive checks), `scripts/capture.mjs` (screenshot the real product), `scripts/refcheck.mjs` (reference checks), `scripts/picture.mjs` (theme preview pictures), and `scripts/imagegen.mjs` (optional image generation via Together AI).
+  - **Invocation** — use `/hallmark`, `/hallmark redesign <path>`, `/hallmark audit <path>`, or a matching design request.
+- **User skills** — add your own by placing a folder with a `SKILL.md` inside `SnokCode/data/skills`. It appears in Settings and the `/` menu automatically.
 - **Snok Agent AI Team** — a team of cooperating AI agents (planner, coder, reviewer) is under development and will appear in Settings when ready.
+
+---
+
+## Data Manager (Import / Export)
+
+Open **Settings → Data Manager** to back up or restore your Snok Code AI setup. The card summary shows how many provider accounts, models, and saved API keys are currently stored.
+
+### What is included
+
+| Item | Exported | Notes |
+|---|---|---|
+| App settings & preferences | ✅ | Permission mode, deep thinking, effort, web search engine, SearXNG URL, Exa API key, notification settings, and skill on/off flags |
+| Provider accounts | ✅ | All accounts across all providers, including multiple Custom API endpoints |
+| Saved API keys | ✅ | Account credentials (`key`); omitted for terminal-only `login` accounts |
+| Active account | ✅ | Which provider account is currently active |
+| Models per provider | ✅ **count only** | Each account stores its primary model and `modelCount`; the full `models` array is intentionally not exported |
+| Account connection details | ✅ | Base URL, adapter (`builtin` / `external` / `responses`), tool format (`native` / `xml`), optional context window and model aliases |
+| UI appearance | ✅ | Theme (dark/light), palette, and custom accent colour |
+
+> Sessions, attachments, and Auto:FREE ranking state are not included in Data Manager backups.
+
+### Export
+
+1. Open **Settings → Data Manager**.
+2. Optionally tick **Lock the exported file with a password** and enter a password.
+3. Press **Export data**. The browser downloads:
+   - `snokcode-data-YYYYMMDD-HHMMSS.json` for a plain backup.
+   - `snokcode-data-YYYYMMDD-HHMMSS.locked.json` for a password-locked backup.
+4. Stop any active agent turn before exporting — export is blocked while a turn is running.
+
+### Import
+
+1. Choose a `.json` backup file (plain or password-locked).
+2. Enter the backup password only when the file is encrypted.
+3. Choose an import mode:
+   - **Replace current settings** — replaces current settings, provider accounts, API keys, and preferences with the backup, and applies the backup's UI appearance when present.
+   - **Merge with existing accounts** — keeps existing accounts and preferences not present in the backup, overlays matching accounts from the backup, merges preferences, and applies the backup's UI appearance when present. When a backup only stores a model count above 1 and no full model list, existing model lists for matching accounts are preserved and combined.
+4. Press **Import data** and confirm. The dashboard refreshes providers, models, skills, sessions, preferences, theme, palette, and accent immediately.
+
+Import validates the backup format, version, account IDs, provider names, base URLs, credentials, adapters, tool formats, context window, and model aliases before writing. Invalid or damaged files and wrong passwords are rejected with a clear message. Stop any active agent turn before importing.
+
+### Encryption & backup format
+
+- Plain backups are readable JSON (`format: "snokcode-data"`, `version: 1`, `encrypted: false`) and contain saved API keys in plain text — keep them private or use password locking.
+- Password-locked backups use **AES-256-GCM** authenticated encryption with a key derived by **scrypt** (`N=16384, r=8, p=1`, 16-byte random salt, 12-byte IV). The envelope stores only `alg`, `kdf`, `kdfParams`, `salt`, `iv`, `tag`, `ciphertext`, and `exportedAt` — secrets are not visible without the password.
+- The backup password is never stored and cannot be recovered if forgotten.
+- Implementation: `SnokCode/lib/data-manager.mjs` (`exportData`, `importData`, `encryptEnvelope`, `decryptEnvelope`), exposed through `POST /api/data/export` and `POST /api/data/import`.
 
 ---
 
@@ -402,7 +543,7 @@ After applying an app or runtime update, restart Snok Code AI.
 
 | Path | Purpose |
 |---|---|
-| `SnokCode/data/settings.json` | Provider accounts, active profile, credentials, model lists |
+| `SnokCode/data/settings.json` | Provider accounts, active profile, credentials, model lists, preferences (search engine, Exa key, skill flags, notifications, permission mode, thinking/effort) |
 | `SnokCode/data/sessions/` | Dashboard session records and transcripts |
 | `SnokCode/data/attachments/` | Session attachments |
 | `SnokCode/data/autofree.json` | Auto:FREE ranking, enabled flags, auto-select setting, cool-downs |
@@ -413,6 +554,8 @@ After applying an app or runtime update, restart Snok Code AI.
 
 Credentials are stored locally in the portable data folder and are never shown in logs.
 
+Use **Settings → Data Manager** to export or import `settings.json` preferences, all provider accounts, saved API keys, and model counts per provider as a plain or password-locked JSON backup.
+
 ---
 
 ## Security & Privacy
@@ -420,6 +563,7 @@ Credentials are stored locally in the portable data folder and are never shown i
 - The dashboard binds to localhost and requires a per-run token.
 - Cross-origin requests, DNS rebinding, and unauthenticated API calls are rejected.
 - Credentials are redacted from logs and never returned by the public config API.
+- **Data Manager backups** — plain exports contain saved API keys in readable JSON; enable **Lock the exported file with a password** to encrypt backups with **AES-256-GCM + scrypt**. Backup passwords are never stored and cannot be recovered. Imported backups are validated before replacing or merging settings.
 - Remote provider endpoints must use HTTPS; plain HTTP is allowed only for loopback addresses.
 - Your selected provider receives your prompts and relevant project content.
 - Snok Code AI is an independent interface by SnokOS and is not an official Anthropic product.
@@ -436,6 +580,8 @@ npm run smoke    # Real runtime + SDK smoke test with a local scripted provider
 ```
 
 Requirements: **Node.js 22 or newer** (the portable launcher bundles Node.js 24.21.0).
+
+The automated suite covers language detection and response-language instructions (`tests/language.test.mjs`), `/DH` image enhancement (`tests/image-enhance.test.mjs`), Data Manager export/import/encryption (`tests/data-manager.test.mjs`), composer provider/model switching (`tests/model-switch.test.mjs`), automatic free-model discovery (`tests/free-models.test.mjs`), skills and Hallmark themes (`tests/skills-themes.test.mjs`), and dashboard structure (`tests/ui-structure.test.mjs`).
 
 ---
 

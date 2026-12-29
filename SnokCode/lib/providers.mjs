@@ -68,18 +68,27 @@ function providerHeaders(profile) {
   return (profile.provider||profile.id)==='anthropic'?{'x-api-key':profile.key||'','anthropic-version':'2023-06-01'}:profile.key?{Authorization:`Bearer ${profile.key}`} : {};
 }
 
-export async function discoverModels(profile, signal) {
+const stripModelPrefix = value => String(value || '').trim().replace(/^models\//, '');
+const zeroPriced = pricing => !!(pricing && typeof pricing === 'object' && Number.isFinite(Number(pricing.prompt)) && Number.isFinite(Number(pricing.completion)) && Number(pricing.prompt) === 0 && Number(pricing.completion) === 0);
+
+export async function discoverModels(profile, signal, { fetcher = fetch } = {}) {
   const baseProvider = profile.provider || profile.id;
   const p = PROVIDERS[baseProvider];
   if (!p) throw new Error('Unknown provider');
-  const res = await fetch(providerURL(profile), { headers:providerHeaders(profile), signal:signal||AbortSignal.timeout(15000), redirect:'error' });
+  const res = await fetcher(providerURL(profile), { headers:providerHeaders(profile), signal:signal||AbortSignal.timeout(15000), redirect:'error' });
   if (!res.ok) throw new Error(`Model discovery returned HTTP ${res.status}. Check the endpoint/credential or enter a model manually.`);
   const body = await res.json();
   return (Array.isArray(body) ? body : body.data || body.models || []).map(m => {
+    if (!m || typeof m !== 'object') return null;
+    const id = stripModelPrefix(m.id || m.name || m.model);
+    if (!id) return null;
     const raw=m.context_length??m.context_window??m.max_context_length??m.max_input_tokens??m.inputTokenLimit;
     const contextWindow=Number(raw);
-    return { id:m.id||m.name,name:m.display_name||m.displayName||m.name||m.id,...(Number.isSafeInteger(contextWindow)&&contextWindow>0?{contextWindow}:{}) };
-  }).filter(m => m.id);
+    const pricing=m.pricing&&typeof m.pricing==='object'?m.pricing:null;
+    const free=m.free===true||m.is_free===true||m.isFree===true||/:free$/i.test(id)||zeroPriced(pricing);
+    const name=m.display_name||m.displayName||(m.name?stripModelPrefix(m.name):id)||id;
+    return { id, name, ...(Number.isSafeInteger(contextWindow)&&contextWindow>0?{contextWindow}:{}), free, ...(free&&pricing?{pricing:{prompt:Number(pricing.prompt),completion:Number(pricing.completion)}}:{}) };
+  }).filter(m => m?.id);
 }
 
 export async function testConnection(profile,{fetcher=fetch,signal}={}) {

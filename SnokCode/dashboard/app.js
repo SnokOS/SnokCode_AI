@@ -122,7 +122,7 @@ function applyAutoDirection(el,text,{ignoreCode=true,fallback='ltr'}={}){
   return info.dir;
 }
 const dirAttrs=(text,{ignoreCode=true}={})=>{const info=detectTextInfo(text,{ignoreCode});return `dir="${info.dir}" lang="${info.lang}"`;};
-const state={config:{profiles:{}},providers:{},projectSettings:{},sessions:[],legacy:[],current:null,workspace:'',projectless:true,expandedProjects:new Set(),collapsedFolders:new Set(),selectedProfileId:null,editingNewAccount:false,selectedModels:[],snok:null,appVersion:'',runtime:{},responseTimeoutMs:900000,page:'studio',selectedProvider:'anthropic',models:[],attachments:[],running:false,runStatus:'idle',runStartedAt:null,runTimer:null,lastRunDurationMs:0,followOutput:true,durationNote:null,permissionMode:storedPreference('portable-permission-mode',['default','acceptEdits','bypassPermissions'],'default'),activePermissionMode:'default',thinkingEnabled:storedPreference('portable-thinking',['true','false'],'false')==='true',effort:storedPreference('portable-effort',EFFORT_LEVELS,'medium'),activeThinking:false,activeEffort:'medium',notificationsEnabled:storedPreference('portable-notifications',['true','false'],'true')==='true',notificationDurationMs:storedNumber('portable-notification-duration',1,60,5)*1000,notificationSoundsEnabled:storedPreference('portable-notification-sounds',['true','false'],'true')==='true',notificationVolume:storedNumber('portable-notification-volume',0,100,70),webSearchEngine:storedPreference('portable-search-engine',SEARCH_ENGINES,'auto'),searxngUrl:storedText('portable-searxng-url',''),hasExaKey:false,canResume:false,warning:null,slashItems:[],slashIndex:0,slashOpen:false,notifiedRuns:new Set(),suppressNotifications:false,skills:[],skillsLoaded:false,skillsRequested:false,enhancing:false,dhEnhancePromise:null,discoveredModels:{},streaming:null,waiting:null,tools:new Map(),thinking:new Map(),seenEvents:new Set(),requestController:null,queuedMessages:[],queuedCollapsed:false};
+const state={config:{profiles:{}},providers:{},projectSettings:{},sessions:[],legacy:[],current:null,workspace:'',projectless:true,expandedProjects:new Set(),collapsedFolders:new Set(),selectedProfileId:null,editingNewAccount:false,selectedModels:[],snok:null,appVersion:'',runtime:{},responseTimeoutMs:900000,page:'studio',selectedProvider:'anthropic',models:[],freeModels:[],attachments:[],running:false,runStatus:'idle',runStartedAt:null,runTimer:null,lastRunDurationMs:0,followOutput:true,durationNote:null,permissionMode:storedPreference('portable-permission-mode',['default','acceptEdits','bypassPermissions'],'default'),activePermissionMode:'default',thinkingEnabled:storedPreference('portable-thinking',['true','false'],'false')==='true',effort:storedPreference('portable-effort',EFFORT_LEVELS,'medium'),activeThinking:false,activeEffort:'medium',notificationsEnabled:storedPreference('portable-notifications',['true','false'],'true')==='true',notificationDurationMs:storedNumber('portable-notification-duration',1,60,5)*1000,notificationSoundsEnabled:storedPreference('portable-notification-sounds',['true','false'],'true')==='true',notificationVolume:storedNumber('portable-notification-volume',0,100,70),webSearchEngine:storedPreference('portable-search-engine',SEARCH_ENGINES,'auto'),searxngUrl:storedText('portable-searxng-url',''),hasExaKey:false,canResume:false,warning:null,slashItems:[],slashIndex:0,slashOpen:false,notifiedRuns:new Set(),suppressNotifications:false,skills:[],skillsLoaded:false,skillsRequested:false,enhancing:false,dhEnhancePromise:null,discoveredModels:{},streaming:null,waiting:null,tools:new Map(),thinking:new Map(),seenEvents:new Set(),requestController:null,queuedMessages:[],queuedCollapsed:false};
 const attachmentObjectUrls=new Map();
 let dragDepth=0;
 let mediaEditor=null,mediaCurrent=null,messageNavFrame=null;
@@ -586,23 +586,35 @@ function selectedComposerProfile(profiles=selectableProfiles()){
 }
 const modelDiscoveryKey=(id,p)=>`${id}|${p?.baseUrl||''}|${p?.provider||''}`;
 const discoveredModelIds=id=>state.discoveredModels[id]?.models||[];
+const discoveredFreeModelIds=id=>state.discoveredModels[id]?.freeModels||[];
+const parseModelList=list=>{
+  const seen=new Set(),ids=[];
+  for(const m of list||[]){const id=typeof m==='string'?m:m?.id;if(id&&!seen.has(id)){seen.add(id);ids.push(id);}}
+  return ids;
+};
 async function ensureProviderModels(profileId,{force=false}={}){
   const p=state.config.profiles?.[profileId];
   if(!p||p.auth==='login'||baseProviderId(profileId,p)==='autofree')return [];
   const key=modelDiscoveryKey(profileId,p),entry=state.discoveredModels[profileId];
   if(entry&&entry.key===key){
     if(entry.loading)return entry.promise||entry.models||[];
-    if(!force&&(entry.models.length||Date.now()-(entry.at||0)<60000))return entry.models;
+    if(!force&&(entry.models.length||entry.freeModels?.length||Date.now()-(entry.at||0)<60000))return entry.models;
   }
   const models=entry?.key===key&&Array.isArray(entry.models)?entry.models:[];
-  const record={key,loading:true,models,error:'',at:entry?.key===key?entry.at||0:0,promise:null};
+  const freeModels=entry?.key===key&&Array.isArray(entry.freeModels)?entry.freeModels:[];
+  const record={key,loading:true,models,freeModels,freeCount:entry?.freeCount||freeModels.length,totalCount:entry?.totalCount||models.length,freeTier:!!entry?.freeTier,local:!!entry?.local,freeKind:entry?.freeKind||null,error:'',at:entry?.key===key?entry.at||0:0,promise:null};
   state.discoveredModels[profileId]=record;
   const refresh=()=>{const selected=selectedComposerProfile();if(selected&&selected[0]===profileId)renderModelSwitcher();};
   refresh();
   record.promise=api('/api/models',{profileId}).then(res=>{
-    const seen=new Set(),ids=[];
-    for(const m of res?.models||[]){const id=typeof m==='string'?m:m?.id;if(id&&!seen.has(id)){seen.add(id);ids.push(id);}}
-    if(state.discoveredModels[profileId]===record)Object.assign(record,{loading:false,models:ids,error:'',at:Date.now()});
+    const ids=parseModelList(res?.models),freeIds=parseModelList(res?.freeModels);
+    if(state.discoveredModels[profileId]===record)Object.assign(record,{
+      loading:false,models:ids,freeModels:freeIds,
+      freeCount:Number.isFinite(res?.freeCount)?res.freeCount:freeIds.length,
+      totalCount:Number.isFinite(res?.totalCount)?res.totalCount:ids.length,
+      freeTier:!!res?.freeTier,local:!!res?.local,freeKind:res?.freeKind||null,
+      error:'',at:Date.now()
+    });
     refresh();return ids;
   }).catch(error=>{
     if(state.discoveredModels[profileId]===record)Object.assign(record,{loading:false,error:error.message||'Could not load models',at:Date.now()});
@@ -623,15 +635,17 @@ function renderModelSwitcher(){
   for(const [id,p] of profiles){
     const isSelected=id===selectedProfileId,label=baseProviderId(id,p)==='autofree'?'Auto:FREE':profileLabel(id,p);
     const count=profileModels(p).length;
+    const entry=state.discoveredModels[id],freeCount=entry?.key===modelDiscoveryKey(id,p)?(Number.isFinite(entry.freeCount)?entry.freeCount:entry.freeModels?.length||0):0;
     if(isSelected){providerSelectedLabel=label;hasProviderSelected=true;}
-    providerOptions+=`<button type="button" class="composer-model-option" role="option" aria-selected="${isSelected}" data-profile-id="${escape(id)}" title="${escape(label)}"><span class="composer-model-option-text">${escape(label)}</span><small class="composer-model-option-meta">${count} model${count===1?'':'s'}</small><span class="composer-model-check">${icon('check')}</span></button>`;
+    const meta=freeCount?`${count} saved · ${freeCount} free`:`${count} model${count===1?'':'s'}`;
+    providerOptions+=`<button type="button" class="composer-model-option" role="option" aria-selected="${isSelected}" data-profile-id="${escape(id)}" title="${escape(label)}"><span class="composer-model-option-text">${escape(label)}</span><small class="composer-model-option-meta">${escape(meta)}</small><span class="composer-model-check">${icon('check')}</span></button>`;
   }
   providerMenu.innerHTML=profiles.length?providerOptions:'<p class="composer-model-empty">Configure a provider in Settings to choose one here.</p>';
   providerLabel.textContent=profiles.length?(hasProviderSelected?providerSelectedLabel:'Choose a provider'):'Configure a provider';
   const providerDisabled=!profiles.length||state.running||!!state.current?.legacy;
   const providerOpen=providerWasOpen&&!providerDisabled;
   providerButton.disabled=providerDisabled;providerButton.setAttribute('aria-expanded',String(providerOpen));providerMenu.hidden=!providerOpen;
-  providerButton.title=state.running?'Stop the active turn before switching providers':state.current?.legacy?'Legacy sessions are read-only':'Choose an AI provider. Its models appear in the model list.';
+  providerButton.title=state.running?'Stop the active turn before switching providers':state.current?.legacy?'Legacy sessions are read-only':'Choose an AI provider. Its free models are discovered automatically and shown in the model list.';
   $$('.composer-model-option',providerMenu).forEach(option=>option.onclick=()=>{
     closeProviderMenu();
     selectComposerProvider(option.dataset.profileId).catch(error=>toast(error.message));
@@ -640,35 +654,70 @@ function renderModelSwitcher(){
   const modelWasOpen=!modelMenu.hidden,modelFocusValue=modelMenu.contains(document.activeElement)?document.activeElement?.dataset?.modelValue:null;
   const discovery=selectedProfileId?state.discoveredModels[selectedProfileId]:null;
   const savedModels=selectedP?profileModels(selectedP):[];
-  const discoveryMatches=selectedP&&discovery?.key===modelDiscoveryKey(selectedProfileId,selectedP);
-  const items=isAuto?['auto']:[...new Set([...savedModels,...(selectedProfileId===currentProfileId&&currentModel&&!isAuto?[currentModel]:[]),...(discoveryMatches?discoveredModelIds(selectedProfileId):[])])];
-  if(!items.length&&selectedP?.model)items.push(selectedP.model);
+  const discoveryMatches=!!selectedP&&discovery?.key===modelDiscoveryKey(selectedProfileId,selectedP);
+  const discoveredAll=discoveryMatches?discoveredModelIds(selectedProfileId):[];
+  const discoveredFree=discoveryMatches?discoveredFreeModelIds(selectedProfileId):[];
+  const freeSet=new Set(discoveredFree);
+  const isFreeId=id=>freeSet.has(id)||/:free$/i.test(String(id||''));
   const groupLabel=isAuto?'Auto:FREE':(selectedP?profileLabel(selectedProfileId,selectedP):'Models');
   let modelOptions='',modelSelectedLabel='',hasModelSelected=false;
   if(selectedP){
-    modelOptions+=`<div class="composer-model-group" role="group" aria-label="${escape(groupLabel)}"><div class="composer-model-group-label"><span>${escape(groupLabel)}${!isAuto&&items.length?` · ${items.length}`:''}</span>${!isAuto?`<button type="button" class="composer-model-refresh" data-refresh-models aria-label="Refresh models for ${escape(groupLabel)}" title="Refresh models from this provider">${icon('refresh')}</button>`:''}</div>`;
-    for(const model of items){
-      const isCurrentAuto=isAuto&&selectedProfileId===currentProfileId;
-      const selectedModel=isAuto?isCurrentAuto:(selectedProfileId===currentProfileId&&(model===currentModel||(!currentModel&&model===selectedP.model)));
-      const light=baseId==='ollama'?lightFor(model):null,dot=light?`${LIGHT_EMOJI[lightState({state:light.state},light.running)]} `:'';
-      const text=isAuto?`Auto:FREE · ${isCurrentAuto&&currentModel&&currentModel!=='auto'?currentModel:'best free model'}`:`${model||'Model not selected'}`;
-      const value=JSON.stringify([selectedProfileId,model]);
-      if(selectedModel){modelSelectedLabel=dot+text;hasModelSelected=true;}
-      modelOptions+=`<button type="button" class="composer-model-option" role="option" aria-selected="${selectedModel}" data-model-value="${escape(value)}" title="${escape(text)}"><span class="composer-model-option-text">${escape(dot+text)}</span><span class="composer-model-check">${icon('check')}</span></button>`;
+    if(isAuto){
+      const isCurrentAuto=selectedProfileId===currentProfileId;
+      const text=`Auto:FREE · ${isCurrentAuto&&currentModel&&currentModel!=='auto'?currentModel:'best free model'}`;
+      const value=JSON.stringify([selectedProfileId,'auto']);
+      if(isCurrentAuto){modelSelectedLabel=text;hasModelSelected=true;}
+      modelOptions+=`<div class="composer-model-group" role="group" aria-label="Auto:FREE"><div class="composer-model-group-label"><span>Auto:FREE</span></div><button type="button" class="composer-model-option" role="option" aria-selected="${isCurrentAuto}" data-model-value="${escape(value)}" title="${escape(text)}"><span class="composer-model-option-text">${escape(text)}</span><span class="composer-model-check">${icon('check')}</span></button></div>`;
+    }else{
+      const current=[selectedProfileId===currentProfileId&&currentModel?currentModel:''].filter(Boolean);
+      const freeItems=[...new Set([...discoveredFree,...savedModels.filter(isFreeId),...current.filter(isFreeId)])];
+      const freeSetAll=new Set(freeItems);
+      const savedItems=[...new Set([...savedModels,...current])].filter(m=>!freeSetAll.has(m));
+      const savedSet=new Set([...savedItems,...freeSetAll]);
+      const otherItems=[...new Set(discoveredAll)].filter(m=>!savedSet.has(m));
+      if(!freeItems.length&&!savedItems.length&&!otherItems.length&&selectedP.model){
+        if(isFreeId(selectedP.model))freeItems.push(selectedP.model);else savedItems.push(selectedP.model);
+      }
+      const refreshButton=`<button type="button" class="composer-model-refresh" data-refresh-models aria-label="Refresh models for ${escape(groupLabel)}" title="Refresh models and free models from this provider">${icon('refresh')}</button>`;
+      let refreshUsed=false;
+      const groupHeader=(label,count)=>{
+        const button=refreshUsed?'':refreshButton;refreshUsed=true;
+        return `<div class="composer-model-group-label"><span>${escape(label)}${count?` · ${count}`:''}</span>${button}</div>`;
+      };
+      const optionHtml=(model,{free=false}={})=>{
+        const selectedModel=selectedProfileId===currentProfileId&&(model===currentModel||(!currentModel&&model===selectedP.model));
+        const light=baseId==='ollama'?lightFor(model):null,dot=light?`${LIGHT_EMOJI[lightState({state:light.state},light.running)]} `:'';
+        const text=model||'Model not selected';
+        const value=JSON.stringify([selectedProfileId,model]);
+        if(selectedModel){modelSelectedLabel=dot+text;hasModelSelected=true;}
+        return `<button type="button" class="composer-model-option" role="option" aria-selected="${selectedModel}" data-model-value="${escape(value)}" title="${escape(free?`${text} · Free`:text)}"><span class="composer-model-option-text">${escape(dot+text)}</span>${free?'<small class="composer-model-option-meta composer-model-free-tag">Free</small>':''}<span class="composer-model-check">${icon('check')}</span></button>`;
+      };
+      if(freeItems.length){
+        modelOptions+=`<div class="composer-model-group" role="group" aria-label="Free models">${groupHeader('Free models',freeItems.length)}${freeItems.map(m=>optionHtml(m,{free:true})).join('')}</div>`;
+      }
+      if(savedItems.length){
+        modelOptions+=`<div class="composer-model-group" role="group" aria-label="Saved models">${groupHeader('Saved models',savedItems.length)}${savedItems.map(m=>optionHtml(m)).join('')}</div>`;
+      }
+      if(otherItems.length){
+        modelOptions+=`<div class="composer-model-group" role="group" aria-label="Other models">${groupHeader('Other models',otherItems.length)}${otherItems.map(m=>optionHtml(m)).join('')}</div>`;
+      }
+      if(!freeItems.length&&!savedItems.length&&!otherItems.length){
+        modelOptions+=`<div class="composer-model-group" role="group" aria-label="${escape(groupLabel)}">${groupHeader(groupLabel,0)}</div>`;
+      }
+      if(discoveryMatches&&discovery.loading&&!freeItems.length&&!savedItems.length&&!otherItems.length)modelOptions+='<p class="composer-model-empty">Discovering free models…</p>';
+      else if(discoveryMatches&&discovery.error&&!discoveredAll.length&&!savedModels.length)modelOptions+=`<p class="composer-model-empty">${escape(discovery.error)}</p>`;
+      else if(!freeItems.length&&!savedItems.length&&!otherItems.length)modelOptions+='<p class="composer-model-empty">No models saved for this provider. Press refresh to discover free models.</p>';
+      else if(discoveryMatches&&!discovery.loading&&!discovery.error&&!freeItems.length){
+        modelOptions+=`<p class="composer-model-empty">${discovery.freeTier||discovery.local?'No free chat models were found for this provider.':'No free models were found for this provider.'}</p>`;
+      }
     }
-    modelOptions+='</div>';
-  }
-  if(selectedP&&!isAuto){
-    if(discoveryMatches&&discovery.loading)modelOptions+='<p class="composer-model-empty">Loading models from provider…</p>';
-    else if(discoveryMatches&&discovery.error&&!discovery.models?.length)modelOptions+=`<p class="composer-model-empty">${escape(discovery.error)}</p>`;
-    else if(!items.length)modelOptions+='<p class="composer-model-empty">No models saved for this provider. Add models in Settings.</p>';
   }
   modelMenu.innerHTML=profiles.length?(selectedP?modelOptions:'<p class="composer-model-empty">Choose a provider first.</p>'):'<p class="composer-model-empty">Configure a provider in Settings to choose a model here.</p>';
   modelLabel.textContent=profiles.length&&selectedP?(hasModelSelected?modelSelectedLabel:isAuto?'best free model':(currentModel&&selectedProfileId===currentProfileId?currentModel:selectedP.model||'Choose a model')):'Configure a model';
   const modelDisabled=!profiles.length||!selectedP||state.running||!!state.current?.legacy;
   const modelOpen=modelWasOpen&&!modelDisabled;
   modelButton.disabled=modelDisabled;modelButton.setAttribute('aria-expanded',String(modelOpen));modelMenu.hidden=!modelOpen;
-  modelButton.title=state.running?'Stop the active turn before switching models':state.current?.legacy?'Legacy sessions are read-only':'Switching keeps this chat and continues it on the chosen model';
+  modelButton.title=state.running?'Stop the active turn before switching models':state.current?.legacy?'Legacy sessions are read-only':'Switching keeps this chat and continues it on the chosen model. Free models are discovered automatically.';
   $$('.composer-model-option',modelMenu).forEach(option=>option.onclick=()=>{
     closeModelMenu(true);
     let profileId='',model='';
@@ -753,7 +802,7 @@ function updateHeader(){
   $('#permission-picker>span:first-child').innerHTML=icon(state.permissionMode==='bypassPermissions'?'zap':'shield');
   $$('[data-permission]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.permission===state.permissionMode)));
   $('.composer-foot>span:first-child').innerHTML=icon(danger?'zap':'shield')+(state.running&&mode!==state.permissionMode?`Current turn: ${permissionNames[mode]}. Next: ${permissionNames[state.permissionMode]}.`:danger?'Turbo mode. Actions run without approval.':mode==='acceptEdits'?'File edits allowed. Other permission checks remain on.':'You stay in control. Approvals are on.');
-  $('#settings-version').textContent=displayRuntimeVersion(state.runtime.version)||'Not installed';$('#health-runtime').textContent=state.runtime.installed?'Ready':'Not installed';renderModelSwitcher();renderContextMeter();syncThinkingControls();
+  $('#settings-version').textContent=displayRuntimeVersion(state.runtime.version)||'Not installed';$('#health-runtime').textContent=state.runtime.installed?'Ready':'Not installed';renderModelSwitcher();renderContextMeter();syncThinkingControls();renderDataManagerSummary();
 }
 $('#favorite-session').onclick=()=>{if(state.current&&!state.current.legacy)toggleFavorite(state.current.id);};
 $('#rename-session').onclick=()=>{if(state.current&&!state.current.legacy)renameSession(state.current.id);};
@@ -1947,6 +1996,28 @@ async function deleteAccount(pid,button){
     selectProvider(baseId);updateHeader();renderModelSwitcher();toast('Account removed.');
   });}catch(e){toast(e.message);}
 }
+let freeSettingsRequest=0;
+async function autoDiscoverFreeModelsForSettings(){
+  const baseId=state.selectedProvider,profileId=state.selectedProfileId,saved=currentSavedProfile(),p=state.providers[baseId];
+  if(!saved||!p||p.virtual||saved.auth==='login'||state.editingNewAccount)return;
+  if(!p.local&&baseId!=='custom'&&!saved.hasKey)return;
+  const requestId=++freeSettingsRequest;
+  formMessage('#provider-message','Discovering free models automatically…');
+  try{
+    const data=await api('/api/models',{profileId,freeOnly:true});
+    if(requestId!==freeSettingsRequest||state.selectedProvider!==baseId||state.selectedProfileId!==profileId||state.editingNewAccount)return;
+    state.models=Array.isArray(data.models)?data.models:[];
+    state.freeModels=state.models.slice();
+    renderModelCheckList();
+    const count=state.models.length;
+    if(count)formMessage('#provider-message',`${count} free model${count===1?'':'s'} discovered automatically. Tick the ones you want to keep.`);
+    else if(data.local||data.freeTier)formMessage('#provider-message','No free chat models were found for this provider. Press “Discover models” to list all models.');
+    else formMessage('#provider-message','This provider does not list free models. Press “Discover models” to list all models.');
+  }catch{
+    if(requestId!==freeSettingsRequest||state.selectedProvider!==baseId||state.selectedProfileId!==profileId)return;
+    formMessage('#provider-message','');
+  }
+}
 function selectProvider(id,profileId=null){
   const rawProfile=state.config.profiles[id];
   const baseId=rawProfile?baseProviderId(id,rawProfile):id;
@@ -1960,7 +2031,7 @@ function selectProvider(id,profileId=null){
   }
   const saved=state.config.profiles[profileId]||null;
   state.selectedProvider=baseId;state.selectedProfileId=profileId;state.editingNewAccount=false;
-  state.models=[];state.selectedModels=profileModels(saved);
+  state.models=[];state.freeModels=[];state.selectedModels=profileModels(saved);freeSettingsRequest++;
   renderProviders();renderProviderAccounts();
   $('#provider-title').textContent=saved?.name&&saved.name!==p.name?saved.name:p.name;
   $('#transport-tag').textContent=p.transport==='anthropic'?'Direct Messages API':'Local compatibility adapter';
@@ -1968,10 +2039,12 @@ function selectProvider(id,profileId=null){
   $('#account-name').value=saved&&saved.name&&saved.name!==p.name?saved.name:'';
   $('#base-url').value=saved?.baseUrl||p.baseUrl;$('#api-key').value='';setApiKeyVisibility(false);$('#api-key').placeholder=saved?.hasKey?'Credential saved · leave blank to keep':'Enter your provider API key';$('#key-saved').textContent=saved?.hasKey?'· saved':'';
   $('#model-name').value=saved?.model||p.defaultModel||'';$('#context-window').value=saved?.contextWindow||'';$('#auth').value=saved?.auth||'api';$('#auth-field').hidden=baseId!=='anthropic';$('#model-results').hidden=true;formMessage('#provider-message','');updateAuthField();updateAdapterFields(true);renderSelectedModels();renderModelCheckList();
+  autoDiscoverFreeModelsForSettings();
 }
 function startNewAccount(){
   const baseId=state.selectedProvider,p=state.providers[baseId];if(!p)return;
-  state.editingNewAccount=true;state.selectedProfileId=null;state.models=[];state.selectedModels=[];
+  freeSettingsRequest++;
+  state.editingNewAccount=true;state.selectedProfileId=null;state.models=[];state.freeModels=[];state.selectedModels=[];
   renderProviderAccounts();
   $('#provider-title').textContent=`New ${p.name} account`;
   $('#account-name').value='';$('#base-url').value=p.baseUrl;$('#api-key').value='';setApiKeyVisibility(false);$('#api-key').placeholder='Enter your provider API key';$('#key-saved').textContent='';
@@ -2021,15 +2094,16 @@ function removeSelectedModel(model){
 }
 function availableModelIds(){
   const ids=[];
-  for(const m of state.models)if(m?.id&&!ids.includes(m.id))ids.push(m.id);
+  for(const m of state.models){const id=typeof m==='string'?m:m?.id;if(id&&!ids.includes(id))ids.push(id);}
   for(const m of state.selectedModels)if(m&&!ids.includes(m))ids.push(m);
   const typed=$('#model-name').value.trim();if(typed&&!ids.includes(typed))ids.push(typed);
   return ids;
 }
 function renderModelCheckList(){
   const ids=availableModelIds(),box=$('#model-check-list');
+  const freeSet=new Set([...(state.freeModels||[]).map(m=>typeof m==='string'?m:m?.id),...state.models.filter(m=>m?.free).map(m=>m.id)].filter(Boolean));
   box.hidden=!ids.length;
-  box.innerHTML=ids.map(id=>`<label class="model-check"><input type="checkbox" data-check-model="${escape(id)}" ${state.selectedModels.includes(id)?'checked':''}><span>${escape(id)}</span></label>`).join('');
+  box.innerHTML=ids.map(id=>`<label class="model-check"><input type="checkbox" data-check-model="${escape(id)}" ${state.selectedModels.includes(id)?'checked':''}><span>${escape(id)}${freeSet.has(id)?' <small class="tag subtle model-free-tag">Free</small>':''}</span></label>`).join('');
   $$('#model-check-list [data-check-model]').forEach(input=>input.onchange=()=>{
     const model=input.dataset.checkModel;
     if(input.checked){if(!state.selectedModels.includes(model))state.selectedModels.push(model);if(!$('#model-name').value.trim())$('#model-name').value=model;}
@@ -2067,15 +2141,28 @@ function providerInput(){
 }
 $('#discover-models').onclick=()=>busy($('#discover-models'),async()=>{
   const typed=$('#model-name').value.trim();if(typed)addSelectedModel(typed,{primary:true});
-  try{const data=await api('/api/models',providerInput());state.models=data.models;renderModels();renderModelCheckList();formMessage('#provider-message',`${data.models.length} models discovered. Tick the ones you want to keep.`);}
+  freeSettingsRequest++;
+  try{
+    const data=await api('/api/models',providerInput());
+    state.models=Array.isArray(data.models)?data.models:[];
+    state.freeModels=Array.isArray(data.freeModels)?data.freeModels:[];
+    renderModels();renderModelCheckList();
+    const freeCount=state.freeModels.length;
+    formMessage('#provider-message',`${state.models.length} models discovered${freeCount?` (${freeCount} free)`:''}. Tick the ones you want to keep.`);
+  }
   catch(e){formMessage('#provider-message',e.message,true);throw e;}
 }).catch(()=>{});
 $('#test-connection').onclick=()=>busy($('#test-connection'),async()=>{formMessage('#provider-message','Testing endpoint and credential…');try{const result=await api('/api/connection/test',providerInput());formMessage('#provider-message',result.message);}catch(error){formMessage('#provider-message',error.message,true);throw error;}}).catch(()=>{});
 function renderModels(){
   const query=$('#model-name').value.toLowerCase();
-  const items=state.models.filter(m=>m.id.toLowerCase().includes(query)||m.name.toLowerCase().includes(query)).slice(0,100);
+  const freeSet=new Set((state.freeModels||[]).map(m=>typeof m==='string'?m:m?.id).filter(Boolean));
+  const items=state.models.map(m=>typeof m==='string'?{id:m,name:m}:m).filter(m=>m?.id&&(m.id.toLowerCase().includes(query)||String(m.name||m.id).toLowerCase().includes(query))).slice(0,100);
   $('#model-results').hidden=!state.models.length;
-  $('#model-results').innerHTML=items.length?items.map(m=>`<button type="button" data-model="${escape(m.id)}" data-context-window="${escape(m.contextWindow||'')}"><span>${escape(m.id)}</span>${m.contextWindow?`<small>${escape(tokenCount(m.contextWindow))} context</small>`:''}</button>`).join(''):'<p>No matching models. You can enter an identifier manually.</p>';
+  $('#model-results').innerHTML=items.length?items.map(m=>{
+    const isFree=m.free===true||freeSet.has(m.id);
+    const meta=[isFree?'Free':'',m.contextWindow?`${tokenCount(m.contextWindow)} context`:''].filter(Boolean).join(' · ');
+    return `<button type="button" data-model="${escape(m.id)}" data-context-window="${escape(m.contextWindow||'')}"><span>${escape(m.id)}</span>${meta?`<small>${escape(meta)}</small>`:''}</button>`;
+  }).join(''):'<p>No matching models. You can enter an identifier manually.</p>';
   $$('#model-results [data-model]').forEach(b=>b.onclick=()=>{
     $('#model-name').value=b.dataset.model;
     if(b.dataset.contextWindow)$('#context-window').value=b.dataset.contextWindow;
@@ -2083,6 +2170,7 @@ function renderModels(){
   });
 }
 $('#model-name').oninput=()=>{renderModels();renderModelCheckList();};
+$('#model-name').onfocus=()=>{if(state.models.length)renderModels();};
 $('#model-name').onchange=()=>{const value=$('#model-name').value.trim();if(value)addSelectedModel(value,{primary:true});};
 $('#provider-form').onsubmit=e=>{
   e.preventDefault();
@@ -2393,6 +2481,102 @@ $('#test-search').onclick=()=>busy($('#test-search'),async()=>{
     formMessage('#search-status',`Search works with ${result.engine} · ${result.results.length} results.`);
     $('#search-results').innerHTML=result.results.slice(0,3).map(r=>`<a href="${escape(r.url)}" target="_blank" rel="noopener noreferrer"><strong>${escape(r.title)}</strong>${r.snippet?`<small>${escape(r.snippet)}</small>`:''}</a>`).join('');
   }catch(err){formMessage('#search-status',err.message,true);throw err;}
+}).catch(()=>{});
+
+// ---- Data Manager (Settings → Import / Export) ---------------------------------------
+function dataManagerUiState(){
+  return {
+    theme: document.documentElement.dataset.theme || 'dark',
+    palette: document.documentElement.dataset.palette || 'snok-designer',
+    accent: (()=>{try{return localStorage.getItem('portable-accent')||'';}catch{return '';}})()
+  };
+}
+function renderDataManagerSummary(){
+  const el=$('#data-manager-summary');if(!el)return;
+  const profiles=Object.entries(state.config?.profiles||{});
+  const models=profiles.reduce((sum,[,p])=>sum+profileModels(p).length,0);
+  const keys=profiles.filter(([,p])=>p.hasKey).length;
+  el.textContent=profiles.length
+    ?`${profiles.length} provider account${profiles.length===1?'':'s'} · ${models} model${models===1?'':'s'} · ${keys} saved API key${keys===1?'':'s'}`
+    :'No provider accounts saved yet. Export still includes all app preferences.';
+}
+function dataManagerFileName(encrypted){
+  const d=new Date(),pad=n=>String(n).padStart(2,'0');
+  return `snokcode-data-${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${encrypted?'.locked':''}.json`;
+}
+function downloadJsonFile(filename,value){
+  const blob=new Blob([JSON.stringify(value,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function applyImportedUi(ui){
+  if(!ui||typeof ui!=='object')return;
+  if(['dark','light'].includes(ui.theme))setTheme(ui.theme);
+  if(typeof ui.palette==='string')applyPalette(ui.palette);
+  if(typeof ui.accent==='string'&&HEX.test(ui.accent))applyAccent(ui.accent);
+  else if(ui.accent==='')applyAccent(null);
+}
+async function refreshAfterDataImport(result){
+  state.config=result.config||state.config;
+  state.discoveredModels={};
+  applyImportedUi(result.ui);
+  applyPreferences(state.config.preferences||{});
+  resetSession();
+  const activeId=state.config.active,activeProfile=state.config.profiles?.[activeId];
+  if(activeProfile)selectProvider(baseProviderId(activeId,activeProfile),activeId);
+  else renderProviders();
+  updateHeader();renderModelSwitcher();renderDataManagerSummary();renderAboutSnok();
+  await loadSkills().catch(()=>{});
+  await refreshSessions().catch(()=>{});
+}
+$('#data-export-encrypt').onchange=e=>{
+  const field=$('#data-export-password-field');
+  field.hidden=!e.target.checked;
+  if(e.target.checked)$('#data-export-password').focus();
+  else $('#data-export-password').value='';
+};
+$('#data-export-btn').onclick=()=>busy($('#data-export-btn'),async()=>{
+  const encrypt=$('#data-export-encrypt').checked,password=$('#data-export-password').value;
+  if(encrypt&&!password){formMessage('#data-export-status','Enter a password to encrypt the exported file.',true);$('#data-export-password').focus();return;}
+  formMessage('#data-export-status','Preparing your data export…');
+  try{
+    const result=await api('/api/data/export',{password:encrypt?password:'',ui:dataManagerUiState()});
+    const encrypted=result.encrypted===true;
+    downloadJsonFile(dataManagerFileName(encrypted),result);
+    const s=result.summary||{};
+    formMessage('#data-export-status',`Exported ${s.profiles||0} provider account${s.profiles===1?'':'s'}, ${s.models||0} model${s.models===1?'':'s'}, and ${s.keys||0} saved API key${s.keys===1?'':'s'}${encrypted?' · encrypted with your password':''}.`);
+    if(encrypt)$('#data-export-password').value='';
+    toast(encrypted?'Encrypted data backup downloaded.':'Data backup downloaded.');
+  }catch(err){formMessage('#data-export-status',err.message,true);throw err;}
+}).catch(()=>{});
+$('#data-import-btn').onclick=()=>busy($('#data-import-btn'),async()=>{
+  const fileInput=$('#data-import-file'),file=fileInput.files?.[0];
+  if(!file){formMessage('#data-import-status','Choose a backup file (.json) to import.',true);return;}
+  formMessage('#data-import-status','Reading backup file…');
+  let payload;
+  try{
+    const text=await file.text();
+    if(text.length>4*1024*1024)throw new Error('Backup file is too large');
+    payload=JSON.parse(text);
+  }catch(err){formMessage('#data-import-status',err instanceof SyntaxError?'That file is not valid JSON.':err.message,true);throw err;}
+  const password=$('#data-import-password').value;
+  const mode=$('#data-import-mode').value==='merge'?'merge':'replace';
+  const encrypted=payload&&payload.encrypted===true;
+  if(encrypted&&!password){formMessage('#data-import-status','This backup is password-protected. Enter its password to import.',true);$('#data-import-password').focus();return;}
+  const summary=payload?.summary||{};
+  const count=summary.profiles!==undefined?` (${summary.profiles} provider account${summary.profiles===1?'':'s'})`:'';
+  const effect=mode==='merge'?'Matching accounts will be merged with your current settings.':'Your current settings, provider accounts, API keys, and preferences will be replaced.';
+  if(!await confirmAction('Import data?',`Import this ${encrypted?'encrypted ':''}backup${count}? ${effect}`,'Import'))return;
+  formMessage('#data-import-status','Importing settings and provider accounts…');
+  try{
+    const result=await api('/api/data/import',{payload,password,mode});
+    await refreshAfterDataImport(result);
+    const s=result.summary||{};
+    formMessage('#data-import-status',`Imported ${s.profiles||0} provider account${s.profiles===1?'':'s'}, ${s.models||0} model${s.models===1?'':'s'}, and ${s.keys||0} saved API key${s.keys===1?'':'s'}${s.encrypted?' from an encrypted backup':''}${mode==='merge'?' · merged with existing accounts':''}.`);
+    fileInput.value='';$('#data-import-password').value='';
+    toast('Data imported successfully.');
+  }catch(err){formMessage('#data-import-status',err.message,true);throw err;}
 }).catch(()=>{});
 
 // ---- Terminal button (icon follows the host system) --------------------------------

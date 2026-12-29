@@ -79,10 +79,26 @@ test('composer has a separate AI provider picker that filters the model list by 
   assert.match(js, /api\('\/api\/models',\{profileId\}\)/);
   assert.match(js, /data-profile-id=/);
   assert.match(js, /data-refresh-models/);
+  assert.match(js, /discoveredFreeModelIds/);
+  assert.match(js, /Free models/);
+  assert.match(js, /composer-model-free-tag/);
+  assert.match(js, /autoDiscoverFreeModelsForSettings/);
+  assert.match(js, /freeOnly:true/);
   assert.match(css, /\.composer-provider-control\{/);
   assert.match(css, /\.composer-provider-menu\{/);
   assert.match(css, /\.composer-model-option-meta\{/);
+  assert.match(css, /\.composer-model-free-tag\{/);
+  assert.match(css, /\.model-free-tag\{/);
   assert.match(css, /\.composer-model-refresh\{/);
+});
+test('settings includes Data Manager with import/export and optional password encryption', () => {
+  for (const id of ['data-manager-card', 'data-manager-summary', 'data-export-encrypt', 'data-export-password-field', 'data-export-password', 'data-export-btn', 'data-export-status', 'data-import-file', 'data-import-password', 'data-import-mode', 'data-import-btn', 'data-import-status']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(js, /\/api\/data\/export/);
+  assert.match(js, /\/api\/data\/import/);
+  assert.match(js, /renderDataManagerSummary/);
+  assert.match(js, /dataManagerUiState/);
+  assert.match(css, /\.data-manager-grid\{/);
+  assert.match(css, /\.data-manager-section\{/);
 });
 test('the root of the project holds only the launchers and the markdown files; everything else is in SnokCode', () => {
   const root = new URL('../../', import.meta.url);
