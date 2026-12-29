@@ -10,9 +10,11 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933.svg)](https://nodejs.org/)
 [![Made by SnokOS](https://img.shields.io/badge/made%20by-SnokOS-3B6EF5.svg)](https://snokos.github.io/SnokOS/)
 
-**Website:** [snokos.github.io/SnokOS](https://snokos.github.io/SnokOS/) · **GitHub:** [github.com/SnokOS](https://github.com/SnokOS) · **Repository:** [github.com/SnokOS/SnokCode_AI](https://github.com/SnokOS/SnokCode_AI)
+> **Website:** [snokos.github.io/SnokOS](https://snokos.github.io/SnokOS/).
+> **GitHub:** [github.com/SnokOS](https://github.com/SnokOS) ·.
+> **Repository:** [github.com/SnokOS/SnokCode_AI](https://github.com/SnokOS/SnokCode_AI).
 
-**Watch the setup & demo video:** [https://www.youtube.com/@SnokOS](https://www.youtube.com/@SnokOS)
+> **Watch the setup & demo video:** [https://www.youtube.com/@SnokOS](https://www.youtube.com/@SnokOS)
 
 [![SnokCode AI Demo](https://github.com/SnokOS/SnokCode_AI/blob/main/SnokCode/docs/images/Snok_Code_AI_One_USB_Any_Model.png)](https://youtu.be/xPfZyV20_RY)
 
